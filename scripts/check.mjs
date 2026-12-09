@@ -55,5 +55,26 @@ try {
   { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 });
 } catch (e) { fail(`module load failed\n${String(e.stderr || e.message).split('\n').filter((l) => /^load |Error/.test(l)).join('\n')}`); }
 
+// Public repo: no real Discord ids, and (when the private people directory is present locally) no
+// member names or handles in anything git tracks. Placeholders (Ada, Grace, 000..., 1000...0N) are fine.
+const tracked = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter((f) => f && !/^knowledge\/.*\.json$|package-lock\.json$/.test(f));
+const PUBLIC_IDS = new Set(['159985870458322944']); // MEE6, a public bot account used as a ban-by-id target
+const NAMED_ON_PURPOSE = new Set(['rishabh', 'rishabh bansal', 'rishabhcli']); // the maintainer, named in the docs as the contact
+const peopleFile = join(root, 'knowledge', 'people.json');
+let people = [];
+try {
+  const raw = JSON.parse(readFileSync(peopleFile, 'utf8'));
+  for (const p of Array.isArray(raw) ? raw : raw.people || Object.values(raw)) {
+    if (p.name && /\s/.test(p.name.trim())) people.push(p.name.trim().toLowerCase());
+    for (const h of [p.discord, p.handle, p.username]) if (h && String(h).length >= 5) people.push(String(h).toLowerCase());
+  }
+} catch { /* no people directory (CI, fresh clones): ids are still checked */ }
+for (const f of tracked) {
+  let s; try { s = readFileSync(join(root, f), 'utf8'); } catch { continue; }
+  for (const m of s.match(/(?<![\d.])\d{17,20}(?![\d.])/g) || []) if (!/^0+$|^10{14,}\d{1,3}$/.test(m) && !PUBLIC_IDS.has(m)) fail(`${f}: looks like a real Discord id (${m.slice(0, 4)}…); use a placeholder`);
+  const low = s.toLowerCase();
+  for (const n of people) { if (NAMED_ON_PURPOSE.has(n)) continue; const re = new RegExp(`(^|[^a-z0-9_])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9_]|$)`); if (re.test(low)) fail(`${f}: names a real member ("${n.slice(0, 3)}…"); use a placeholder`); }
+}
+
 if (bad) process.exit(1);
-console.log(`check ok: ${files.length} files parse, imports resolve, ${mods.length} modules load`);
+console.log(`check ok: ${files.length} files parse, imports resolve, ${mods.length} modules load, no real ids${people.length ? ' or member names' : ''} in tracked files`);
