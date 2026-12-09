@@ -3,8 +3,19 @@
 set -euo pipefail
 . "$(dirname "$0")/env.sh"; need_bucket
 [ -f "$(dirname "$0")/bot.env" ] || { echo "deploy/bot.env is missing: copy deploy/bot.env.example (ask the maintainer for the real one)" >&2; exit 1; }
-RESTART=1; REGISTER=0
-for a in "$@"; do case $a in --no-restart) RESTART=0;; --register) REGISTER=1;; *) echo "unknown flag $a" >&2; exit 1;; esac; done
+RESTART=1; REGISTER=0; ALLOW_MISSING=0
+for a in "$@"; do case $a in --no-restart) RESTART=0;; --register) REGISTER=1;; --allow-missing-knowledge) ALLOW_MISSING=1;; *) echo "unknown flag $a" >&2; exit 1;; esac; done
+# The release is a tarball of this working tree, so gitignored knowledge files that are missing here
+# would vanish from the live bot. Refuse unless that's on purpose.
+MISSING=""
+for f in knowledge/people.json knowledge/people.linkedin.json knowledge/club.md knowledge/internal-notes.md; do
+  [ -f "$(dirname "$0")/../$f" ] || MISSING="$MISSING $f"
+done
+if [ -n "$MISSING" ] && [ "$ALLOW_MISSING" != 1 ]; then
+  echo "missing private files:$MISSING" >&2
+  echo "deploying without them removes them from the live bot; ask the maintainer for them, or pass --allow-missing-knowledge" >&2
+  exit 1
+fi
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 # Preflight: syntax, imports that resolve, every module loading, undefined names (lint) and the unit
 # tests. A missing export crash-looped the live bot on Dec 8; a typo'd variable broke answers on Dec 9.

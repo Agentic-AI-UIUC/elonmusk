@@ -2,7 +2,7 @@
 
 Production is one small EC2 instance managed only through AWS Systems Manager (SSM): no SSH and no inbound ports. Releases go through S3, and secrets live in SSM Parameter Store.
 
-To deploy the club's bot you need AWS access to the club's account and the real `deploy/deploy.env` and `deploy/bot.env` (plus `knowledge/people*.json`, so releases keep the people directory). None of these are in git. Ask Rishabh ([@rishabhcli](https://github.com/rishabhcli)) for them.
+To deploy the club's bot you need AWS access to the club's account and the real `deploy/deploy.env` and `deploy/bot.env` (plus `knowledge/people.json`, `knowledge/people.linkedin.json`, `knowledge/club.md` and `knowledge/internal-notes.md`, so releases keep them). None of these are in git, and `deploy.sh` refuses to run without the knowledge files unless you pass `--allow-missing-knowledge`. Ask Rishabh ([@rishabhcli](https://github.com/rishabhcli)) for them.
 
 ## Layout
 
@@ -43,6 +43,7 @@ All of them read `deploy/deploy.env` through `env.sh`.
 deploy/deploy.sh                 # verify, upload, npm ci, restart, health check (rolls back on failure)
 deploy/deploy.sh --register      # same, and re-register slash commands
 deploy/deploy.sh --no-restart    # install only
+deploy/deploy.sh --allow-missing-knowledge   # ship without the private knowledge files (the live bot loses them)
 deploy/logs.sh 200               # service status and the last 200 journal lines
 deploy/remote.sh script.sh 240   # run any local script on the instance as root, print its output
 ```

@@ -12,8 +12,12 @@ Working on the club's production bot needs these first, and Rishabh ([@rishabhcl
 - `deploy/deploy.env`: the profile, region, bucket and instance name
 - `deploy/bot.env`: the real server, channel and role ids
 - `knowledge/people.json` and `knowledge/people.linkedin.json`: the people directory
+- `knowledge/club.md`: the club's website text, which the CLUB block uses
+- `knowledge/internal-notes.md`: maintainer notes that only internal places see
 
-Keep them out of git. `.gitignore` already covers them, so don't force-add them. Never paste tokens or keys into issues, PRs or Discord.
+You don't need `.env` for production work. The live bot's tokens and keys stay in AWS (Systems Manager Parameter Store) and the instance fetches them itself. The database lives only on the instance, with backups in S3. Read it through `deploy/remote.sh` with `sqlite3 -readonly`.
+
+`deploy.sh` ships your working tree, so it refuses to deploy if any of the four knowledge files is missing. Without them the live bot would lose them. Keep them out of git. `.gitignore` already covers them, so don't force-add them. Never paste tokens or keys into issues, PRs or Discord.
 
 ## Workflow
 
