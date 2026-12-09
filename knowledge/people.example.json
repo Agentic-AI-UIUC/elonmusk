@@ -1,0 +1,15 @@
+[
+  {
+    "discord_id": "000000000000000000",
+    "handle": "ada.l",
+    "real_name": "Ada Lovelace",
+    "first_name": "Ada",
+    "nicknames": ["ada"],
+    "pronouns": "she/her",
+    "team_role": "President, MTS",
+    "known_for": "built the club's first agent demo; won the fall hackathon",
+    "linkedin": "https://www.linkedin.com/in/example-ada/",
+    "github": "https://github.com/example-ada",
+    "evidence": "where this mapping came from, e.g. team page + her intro post (not shown to the model)"
+  }
+]

@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily Elon Musk bot backup at 04:30 America/Chicago
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 America/Chicago
+Persistent=true
+
+[Install]
+WantedBy=timers.target

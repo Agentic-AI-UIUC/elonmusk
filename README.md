@@ -1,0 +1,64 @@
+# Elon Musk, the Agentic AI @ UIUC Discord bot
+
+The bot that runs the [Agentic AI @ UIUC](https://agenticaiuiuc.com) Discord server. It answers questions from the server's own history, posts reminders, renders math, and does the moderation and server admin you'd normally split across MEE6, Dyno and Carl-bot, all in plain chat.
+
+The name is a club joke. It is not the real Elon Musk and never claims to be.
+
+## What it does
+
+- Answers when you @mention it or reply to one of its messages, in #general, the internal team ("MTS") channels and private staff channels. Everywhere else, including DMs, it stays quiet.
+- Answers come from the server itself: every channel and thread it can read is indexed into SQLite with full-text search and local embeddings, plus the docs people link (Notion, Google Docs/Slides/Sheets/Forms, Drive folders, Wispr Flow notes), the club's GitHub org, and the web. Internal answers cite Discord jump links.
+- Each answer only uses sources that every person who can read the reply could already open. There are three tiers: public, MTS, then exec and other private channels. #general never sees team-only content, and exec content never reaches the team channels. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#privacy-model) explains how.
+- Posts messages and one-time or recurring reminders in any channel the asker could post in themselves.
+- Server admin in plain English for operators: roles, channels, threads, warnings with escalation, timeouts, temp bans, lockdown, native AutoMod, role panels, logging, announcements and polls, events, invites, emoji, giveaways, tickets, starboard and the audit log. Destructive actions wait for an operator to say "yes" in the same channel.
+- Renders `$$...$$` formulas as images and inline LaTeX as Unicode, so math reads properly in Discord.
+- Its Discord status shows Elon's latest club-appropriate X post. In the 24 hours before a public club event it switches to a line about that event.
+- Learns from how people react to it in the MTS and exec channels. It keeps short lessons in its prompt, scoped to the tier they came from, and files code issues for the maintainers' nightly fix run. Feedback is weighed as a suggestion, not followed word for word.
+- Nightly per-channel summaries, a rolling knowledge briefing, member profiles built from what people post, and an optional weekly digest.
+- It never pings roles, @everyone or @here.
+
+Slash commands: `/ask`, `/catchup`, `/remind`, `/reminders`, `/unremind`, `/forget`, plus `/fact` and `/bot` for bot admins. Everything else is natural language.
+
+## Quick start (local)
+
+You need Node 24 or newer, a Discord application with a bot user, and an OpenAI-compatible LLM endpoint.
+
+```sh
+git clone https://github.com/Agentic-AI-UIUC/elonmusk.git
+cd elonmusk
+npm ci
+cp .env.example .env                      # DISCORD_TOKEN, LLM_API_KEY
+cp deploy/bot.env.example deploy/bot.env  # server, channel and role ids, model settings
+npm run register:dev                      # registers the slash commands in GUILD_ID
+npm run dev                               # starts the bot with both env files
+```
+
+`npm run dev` logs in with whatever token is in `.env`. If that is the production token, you now have two copies of the live bot answering every message. Use your own test application and a throwaway server for local work.
+
+To try a question without posting anything:
+
+```sh
+npm run ask -- --user <your discord id> --channel <channel id> "what did we decide about the hackathon?"
+```
+
+Add `--live yes` only when you really want it to act (post, schedule, moderate).
+
+## Docs
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how a question becomes an answer, the privacy model, the modules, the database.
+- [docs/CONFIGURATION.md](docs/CONFIGURATION.md): Discord app setup, every environment variable, knowledge files, and which files hold club-specific text.
+- [deploy/README.md](deploy/README.md): how the production bot runs on AWS and how to deploy.
+- [CONTRIBUTING.md](CONTRIBUTING.md): getting access, testing, and the rules changes have to keep.
+- [docs/HOW-IT-WAS-BUILT.md](docs/HOW-IT-WAS-BUILT.md): how the bot was set up step by step, the Discord and AWS commands, the dead ends, and the prompts used to build it.
+
+## Working on the production bot
+
+The live bot runs on a single EC2 instance in the club's AWS account. The code here is everything you need to run your own copy. Deploying to the club's bot needs AWS access plus the real config files (`deploy/deploy.env`, `deploy/bot.env`, `knowledge/people*.json`), none of which are in git. Ask Rishabh ([@rishabhcli](https://github.com/rishabhcli)) for them first. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Stack
+
+Node 24+ (ESM, no build step), discord.js 14, the `openai` client against any OpenAI-compatible endpoint (production uses Grok 4.3 on Amazon Bedrock with Kimi K2 Thinking as the fallback), SQLite through the built-in `node:sqlite`, `@huggingface/transformers` for local embeddings (bge-small, CPU), MathJax and resvg for formula images, chrono-node for dates.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

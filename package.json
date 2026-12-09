@@ -1,0 +1,51 @@
+{
+  "name": "elon-musk-bot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Elon Musk, the Discord bot for the Agentic AI @ UIUC server: Q&A over the server's history with strict per-channel privacy, reminders, memory, LaTeX rendering and MEE6/Dyno/Carl-bot style admin in plain chat. Runs on any OpenAI-compatible LLM.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Agentic-AI-UIUC/elonmusk.git"
+  },
+  "homepage": "https://github.com/Agentic-AI-UIUC/elonmusk#readme",
+  "bugs": {
+    "url": "https://github.com/Agentic-AI-UIUC/elonmusk/issues"
+  },
+  "keywords": [
+    "discord",
+    "discord-bot",
+    "llm",
+    "agent",
+    "moderation",
+    "uiuc"
+  ],
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/index.js",
+    "dev": "node --disable-warning=ExperimentalWarning --env-file-if-exists=deploy/bot.env --env-file-if-exists=.env src/index.js",
+    "register": "node src/register-commands.js",
+    "register:dev": "node --env-file-if-exists=deploy/bot.env --env-file-if-exists=.env src/register-commands.js",
+    "ask": "node --disable-warning=ExperimentalWarning --env-file-if-exists=deploy/bot.env --env-file-if-exists=.env scripts/ask.js",
+    "check": "node scripts/check.mjs",
+    "lint": "eslint .",
+    "test": "node --disable-warning=ExperimentalWarning --test 'test/*.test.js'",
+    "verify": "npm run check && npm run lint && npm test"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "@resvg/resvg-js": "^2.6.2",
+    "chrono-node": "^2.7.7",
+    "discord.js": "^14.16.3",
+    "mathjax-full": "^3.2.1",
+    "openai": "^4.77.0"
+  },
+  "devDependencies": {
+    "eslint": "^9.39.5",
+    "globals": "^17.15.0"
+  }
+}

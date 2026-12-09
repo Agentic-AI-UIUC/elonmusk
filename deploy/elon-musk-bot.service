@@ -1,0 +1,24 @@
+[Unit]
+Description=Elon Musk Discord bot (Agentic AI @ UIUC)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bot
+Group=bot
+WorkingDirectory=/opt/elon-musk-bot/app
+EnvironmentFile=/opt/elon-musk-bot/app/deploy/bot.env
+EnvironmentFile=/opt/elon-musk-bot/secrets.env
+ExecStartPre=+/opt/elon-musk-bot/app/deploy/fetch-secrets.sh
+ExecStart=/usr/local/bin/node --disable-warning=ExperimentalWarning src/index.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/elon-musk-bot/data
+
+[Install]
+WantedBy=multi-user.target

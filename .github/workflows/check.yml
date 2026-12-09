@@ -1,0 +1,22 @@
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run verify
+      - name: math renders
+        env:
+          DB_PATH: /tmp/ci.db
+          MEMORY_DISABLED: '1'
+          LEARNING_DISABLED: '1'
+        run: node --disable-warning=ExperimentalWarning --input-type=module -e "const { renderMath } = await import('./src/math.js'); const r = await renderMath('\$\$E=mc^2\$\$'); if (!r.files.length) throw new Error('math render failed'); console.log('ok'); process.exit(0);"

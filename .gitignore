@@ -1,0 +1,24 @@
+# dependencies and local state
+node_modules/
+data/
+*.db
+*.db-*
+
+# secrets and real config (copy the *.example files)
+.env
+.env.*
+!.env.example
+deploy/bot.env
+deploy/deploy.env
+
+# member directory: real names and LinkedIn summaries stay out of git
+knowledge/people.json
+knowledge/people.linkedin.json
+# club text and maintainer notes: real names, links and internal pointers stay out of git
+knowledge/club.md
+knowledge/internal-notes.md
+
+# OS / editor noise
+.DS_Store
+._*
+*.log

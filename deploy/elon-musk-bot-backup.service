@@ -1,0 +1,12 @@
+[Unit]
+Description=Elon Musk bot SQLite backup to S3
+
+[Service]
+Type=oneshot
+User=bot
+Group=bot
+ExecStart=/opt/elon-musk-bot/app/deploy/backup.sh
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=true

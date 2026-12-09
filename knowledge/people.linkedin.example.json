@@ -1,0 +1,19 @@
+[
+  {
+    "name": "Ada Lovelace",
+    "linkedin": "https://www.linkedin.com/in/example-ada/",
+    "status": "ok",
+    "headline": "CS @ UIUC | agents and evals",
+    "about": "Short public summary.",
+    "education": [
+      { "school": "University of Illinois Urbana-Champaign", "degree": "Bachelor of Science - BS", "major": "Computer Science", "years": "2024 - 2028" }
+    ],
+    "experience": [
+      { "title": "Software Engineering Intern", "company": "Example Co", "dates": "May 2026 - Aug 2026" }
+    ],
+    "projects": [
+      { "name": "Agent eval harness" }
+    ],
+    "awards": ["1st place, Example Hackathon"]
+  }
+]

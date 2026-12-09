@@ -1,0 +1,143 @@
+# Configuration
+
+All settings are environment variables (`src/config.js`). They're split across two files so secrets never sit next to the rest:
+
+| File | In git | Holds | Template |
+|-|-|-|-|
+| `.env` | no | secrets for local runs | `.env.example` |
+| `deploy/bot.env` | no | server ids, model settings, limits | `deploy/bot.env.example` |
+| `deploy/deploy.env` | no | AWS profile, region, bucket, instance name | `deploy/deploy.env.example` |
+
+`npm run dev`, `npm run ask` and `npm run register:dev` load `deploy/bot.env` and then `.env`, and the later file wins. In production, systemd loads `deploy/bot.env` plus `/opt/elon-musk-bot/secrets.env`, which `deploy/fetch-secrets.sh` writes from SSM Parameter Store on every start.
+
+## Discord application
+
+1. Create an application at https://discord.com/developers/applications and add a bot user. Its application id is `DISCORD_APP_ID` and its token is `DISCORD_TOKEN`.
+2. Under Bot, turn on the Server Members and Message Content privileged intents. The other intents the bot uses (guilds, messages, scheduled events, moderation, voice states, reactions, expressions, invites) need no approval.
+3. Invite it with the `bot` and `applications.commands` scopes and permissions `2842643328789751`:
+
+   ```
+   https://discord.com/oauth2/authorize?client_id=<DISCORD_APP_ID>&scope=bot%20applications.commands&permissions=2842643328789751
+   ```
+
+   That integer is: Create Invite, Kick, Ban, Manage Channels, Manage Server, Add Reactions, View Audit Log, View Channels, Send Messages, Manage Messages, Embed Links, Attach Files, Read Message History, Use External Emojis, Connect, Mute, Deafen and Move Members, Manage Nicknames, Manage Roles, Manage Webhooks, Manage Expressions, Create Expressions, Manage and Create Events, Manage Threads, Create Public and Private Threads, Send Messages in Threads, Moderate Members (timeouts), Send Polls and Pin Messages. Without the admin ones it still answers questions, and the admin tools tell the operator which permission is missing along with this link (`src/admin.js` `BOT_PERMISSIONS`).
+4. Move the bot's role above every role it should hand out or moderate. It can't touch roles above its own.
+5. It only reads channels its role can see. Give it access to every channel it should know about, including the internal categories.
+6. Register the slash commands as guild commands: `npm run register:dev` locally, or `deploy/deploy.sh --register` in production. Run it again whenever `src/command-defs.js` changes.
+
+The bot serves one server. It ignores every guild except `GUILD_ID`.
+
+## Environment variables
+
+### Secrets
+
+| Variable | Required | Purpose |
+|-|-|-|
+| `DISCORD_TOKEN` | yes | bot token |
+| `LLM_API_KEY` | yes | API key for `LLM_BASE_URL` |
+| `FALLBACK_API_KEY` | no | key for the fallback endpoint; defaults to `LLM_API_KEY` |
+| `GITHUB_TOKEN` | no | enables `github_search` code search; public repo reads work without it |
+
+### Server
+
+| Variable | Required | Default | Purpose |
+|-|-|-|-|
+| `GUILD_ID` | yes | | the one server the bot serves |
+| `DISCORD_APP_ID` | yes | | application id (command registration, invite link) |
+| `MTS_ROLE_ID` | yes | | the internal team role; its members get internal mode |
+| `MTS_CATEGORY_IDS` | | | categories whose channels and threads are internal places |
+| `MTS_CHANNEL_IDS` | | | extra internal channels outside those categories |
+| `PUBLIC_CHANNEL_IDS` | | | public places (e.g. #general) where anyone may ask |
+| `CANON_CHANNEL_IDS` | | | channels whose messages rank first in search (announcements, role descriptions, project lists) |
+| `ADMIN_ROLE_IDS`, `ADMIN_USER_IDS` | | | bot admins: `/fact set`, `/fact delete`, `/bot ...`. Anyone with Manage Server also counts. |
+| `OPERATOR_ROLE_IDS`, `OPERATOR_USER_IDS` | | | who may give server-admin orders in chat (moderation, roles, channels and the rest) |
+| `ADMIN_CONTACTS` | | `a server admin` | who the bot names, without pinging, when it lacks a Discord permission (e.g. `"Ada or Grace"`; quote values with spaces) |
+| `STAFF_CHANNEL_HINT` | | `a staff channel` | where the bot suggests taking a long admin audit asked for in a public channel |
+| `INFO_CHANNEL_NAMES` | | `information,about,rules,roles,faq` | small info channels whose full text goes into every prompt |
+| `LOG_CHANNEL_ID` | | | channel that gets a line for every answer |
+| `GITHUB_ORG` | | `Agentic-AI-UIUC` | org the `github_*` tools read |
+| `BOT_TZ` | | `America/Chicago` | timezone for reminders, summaries and "today" |
+
+The bot answers only in public and internal places. A channel in neither list gets silence, and that includes private staff channels: put them in an internal category or in `MTS_CHANNEL_IDS`. Inside internal places, whoever can read the channel may ask, and the answer is scoped to that channel's readers (see [ARCHITECTURE.md](ARCHITECTURE.md#privacy-model)).
+
+### Models
+
+Any OpenAI-compatible chat-completions endpoint with tool calling works. Production uses Amazon Bedrock's OpenAI-compatible ("mantle") endpoints.
+
+| Variable | Default | Purpose |
+|-|-|-|
+| `LLM_BASE_URL` | (required) | primary endpoint, e.g. `https://bedrock-mantle.us-east-2.api.aws/openai/v1` |
+| `LLM_MODEL` | `xai.grok-4.3` | primary model |
+| `LLM_MAX_TOKENS` | `12000` | max output tokens. Reasoning models spend part of this thinking, so keep it at 4000 or more or replies come back empty. |
+| `LLM_TIMEOUT_MS` | `60000` | per-call timeout before falling back |
+| `LLM_VISION` | `true` | send image attachments to the primary model |
+| `LLM_REASONING_MTS`, `LLM_REASONING_PUBLIC` | `high` | `reasoning_effort` per mode |
+| `FALLBACK_BASE_URL` | | fallback endpoint (e.g. `https://bedrock-mantle.us-east-2.api.aws/v1`) |
+| `FALLBACK_MODEL` | `moonshotai.kimi-k2-thinking` | fallback model |
+| `FALLBACK_MAX_TOKENS` | `6000` | |
+| `FALLBACK_TIMEOUT_MS` | `60000` | |
+| `FALLBACK_VISION` | `false` | images are stripped for the fallback unless this is `true` |
+
+On Bedrock, Grok only works under `/openai/v1` and Kimi only under `/v1`. The key is a Bedrock API key (a service-specific credential for an IAM user with Bedrock access).
+
+### Limits
+
+| Variable | Default | Purpose |
+|-|-|-|
+| `PER_USER_DAILY_LIMIT` | `250` | questions per day for MTS members, wherever they ask |
+| `PUBLIC_PER_USER_DAILY_LIMIT` | `100` | questions per day for everyone else |
+| `DAILY_TOKEN_BUDGET` | `5000000` | tokens per day across everyone; `0` turns the cap off |
+| `MAX_TOOL_ROUNDS` | `16` | tool rounds per answer in public places |
+| `MAX_TOOL_ROUNDS_MTS` | `18` | tool rounds per answer in internal places |
+| `MTS_ARCHIVE_MAX_CHARS` | `600000` | cap on the internal archive in the prompt; the oldest messages drop first |
+
+Bot admins are exempt from the per-user limits. `/bot reset-limits` clears today's counts.
+
+### Storage and jobs
+
+| Variable | Default | Purpose |
+|-|-|-|
+| `DB_PATH` | `./data/bot.db` | SQLite database |
+| `MODEL_CACHE_DIR` | `models/` next to the database | where the embedding model is downloaded (about 33 MB, fetched from Hugging Face on first run) |
+| `MEMORY_DISABLED` | | `1` turns off semantic memory (no model download, keyword search only) |
+| `SUMMARY_HOUR` | `3` | local hour after which nightly summaries and briefings run |
+| `DIGEST_WEEKDAY` | `1` | weekly digest day (0 = Sunday); the digest is off until `/bot digest` sets a channel |
+| `DIGEST_HOUR` | `9` | weekly digest hour |
+| `LEARNING_DISABLED` | | `1` turns off self-improvement (no lessons or code issues) |
+| `LEARN_INTERVAL_HOURS` | `3` | how often the bot reviews feedback from MTS and exec |
+| `MAX_LESSONS_PER_SCOPE` | `20` | active lessons kept per place; the oldest extras retire |
+
+### Test scripts only
+
+| Variable | Used by | Purpose |
+|-|-|-|
+| `PROD_GUILD_ID` | `admin-live-test.js`, `admin-plus-live-test.js` | the real server's id, so these destructive tests refuse to run there |
+| `OPERATOR_ID` | the same two | your user id in the throwaway test server |
+| `EXEC_CHANNEL_ID` | `place-test.js` | optional private channel to print a channel map for |
+| `TEST_DB` | `test-memory.js` | copy of a real database (default `data/local-test.db`) |
+| `ONLY` | `test-agent.mjs` | run a single test case by number |
+
+## Knowledge files
+
+`knowledge/` holds what the bot knows about the club beyond Discord itself.
+
+- `club.md`: public text from the club website and GitHub. It goes into every prompt as the CLUB block (first 9,000 characters). It's gitignored because the website's team page lists members by name; `club.example.md` shows the shape.
+- `internal-notes.md`: optional maintainer notes for internal places only (MTS and staff channels), such as which internal doc tracks tasks. Gitignored; see `internal-notes.example.md`.
+- `people.json`: the people directory, mapping Discord ids to real names, club roles, nicknames and LinkedIn URLs. It powers the PEOPLE block, real-name mentions ("Ada (@adalove)") and name-to-ping matching.
+- `people.linkedin.json`: public LinkedIn summaries (headline, education, experience, projects, awards), matched to `people.json` by LinkedIn URL or name.
+
+The two people files hold members' personal data, so they're gitignored. The formats are in `knowledge/people.example.json` and `knowledge/people.linkedin.example.json`. The bot runs fine without them and just knows people by their Discord names.
+
+Docs linked in the server and member profiles are built automatically into the database (`scripts/build-knowledge.js` forces a rebuild).
+
+## Club-specific text
+
+The code is generic. These files hold text written for Agentic AI @ UIUC, so change them if you run the bot for another server:
+
+- `src/prompt.js`: the persona and the house rules (example answers use placeholder names like Ada and Grace)
+- `src/voice.js`: the voice guide measured from Elon's real posts
+- `src/briefing.js`: the briefing prompts name the club
+- `src/presence.js`: the X account (`HANDLE`) and the topic filter for the status
+- `knowledge/club.md`, `knowledge/internal-notes.md` and the people files (all gitignored)
+- `ADMIN_CONTACTS`, `STAFF_CHANNEL_HINT`, `INFO_CHANNEL_NAMES` in `deploy/bot.env`
+- `GITHUB_ORG`
