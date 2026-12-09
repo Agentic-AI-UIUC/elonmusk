@@ -2,7 +2,7 @@
 
 Rishabh built and deployed this bot in about fourteen hours, from the evening of Dec 8 to late morning on Dec 9, 2026, by prompting Aside, the AI agent he uses in his browser and terminal. A planning pass a week earlier, on Dec 2, picked the model and the design. Claude subagents wrote parts of the code in parallel, and Aside did the Discord and AWS setup, the deploys and the live testing.
 
-This page covers what happened in order, the steps that needed a person, the exact Discord and AWS setup, what didn't work, and his prompts cleaned up at the end. For how the code works see [ARCHITECTURE.md](ARCHITECTURE.md). For every setting see [CONFIGURATION.md](CONFIGURATION.md).
+This page covers what happened in order, the steps that needed a person, the exact Discord and AWS setup, what didn't work, and every prompt he used, cleaned up, at the end. For how the code works see [ARCHITECTURE.md](ARCHITECTURE.md). For every setting see [CONFIGURATION.md](CONFIGURATION.md).
 
 ## Timeline
 
@@ -189,136 +189,106 @@ Things that looked right and didn't work, so nobody has to rediscover them:
 
 ## The prompts
 
-These are Rishabh's prompts to Aside, in order. Typos are fixed, swearing is gone, members' names are replaced with their roles, and one-off logistics ("he clicked it", "draft the message") are left out. Each one has a line on what came of it.
+These are all of Rishabh's prompts to Aside, in order, in Central time. They're cleaned up: typos and punctuation are fixed, the swearing is gone, and two members' names are swapped for roles where the prompt was about something said in an internal channel. Otherwise the wording is his. Most come from one long Aside chat; the planning chat and two side questions are marked.
 
 ### Planning (Dec 2)
 
-> Look at this conversation. We're trying to make a Discord bot for Agentic AI @ UIUC that members with the MTS role can use, and it should work as well as Dario Amodei in the VoiceOS server. Dario is great at pulling context and answering. Do the research: find a way to power it, and work out how it will pull context and answer people. Be thorough. The AI inference part matters most. I was thinking my Amazon Bedrock credits could power it, and I'll switch to something else on Jan 31 when they run out, so plan for that too.
+| Time | Prompt |
+|-|-|
+| 10:53 PM | Look at this conversation. We're trying to make a Discord bot for Agentic AI that MTS role members can use, and it should work as well as Dario Amodei. Look in the VoiceOS server: Dario is so good at pulling context and answering. It's really cool. So do the research: find a way to power it, how it will pull context, how it will answer people, and so on. Be extra thorough. The AI inference part matters, like how it will be powered. I was thinking my Amazon Bedrock credits could be used, and I'll switch to something else on Jan 31 when they run out, so plan for that as well. |
+| 11:13 PM | I'm going to use the best model. The credits are plenty and need to be used. Update the plan. |
 
-Result: the plan, with model tests, costs and a code skeleton.
-
-> I'll use the best model. The credits are plenty and need to be used. Update the plan.
-
-Result: Grok 4.3 for everything, Kimi K2 Thinking as the fallback.
+Result: the plan, with model tests, costs and a code skeleton. Grok 4.3 for everything, with Kimi K2 Thinking as the fallback.
 
 ### First build (Dec 8 evening)
 
-> Follow through with the plan in this Discord thread. If any credentials are needed, tell me.
+| Time | Prompt |
+|-|-|
+| 9:03 PM | Follow through with the plan in this Discord chat. If any credentials are needed, let me know. |
+| 9:03 PM | Except instead of Dario, the name will be Elon Musk. Also, only use AWS for now. It only needs to last two months anyway, so don't worry about the future migration. |
+| 9:10 PM | Use the picture in my Downloads folder as the bot's profile picture. Continue. |
+| 9:12 PM | Let me know what permissions I need. |
+| 9:14 PM | So he clicks that link and I get access? |
+| 9:15 PM | He clicked it. |
+| 9:22 PM | You can use multiple subagents to take care of the code. Make sure it's fully up to date on the entire context of the MTS channels, and restrict that context to MTS members, in the MTS channels. In #general it should only be a general chatbot that can give updates about public events, and be there for fun. |
+| 9:30 PM | I hope you're still doing the technical work in the plan. It should be smart enough to work out what's relevant in #general and in MTS from the messages. It should be as smart as Dario in VoiceOS, so steer it in that direction. |
 
-> Except instead of Dario, the name will be Elon Musk. Also, only use AWS for now. It only needs to last two months, so don't worry about the future migration.
-
-Result: the Discord app, the AWS setup and the first deploy.
-
-> Use the picture in my Downloads folder as the bot's profile picture.
-
-> Tell me what permissions I need.
-
-Result: an invite link for the President to open, since only server admins can add bots.
-
-> You can use multiple subagents for the code. Make sure it's fully up to date on the entire context of the MTS channels, and restrict that context to MTS members, in the MTS channels. In #general it should only be a general chatbot that gives updates about public events and is there for fun.
-
-Result: the two modes, MTS and public, each with its own context.
-
-> Keep doing the technical work in the plan. It should be smart enough to work out what's relevant in #general and in MTS from the messages, and be as smart as Dario in VoiceOS.
+Result: the Discord app, the AWS setup and the first deploy. Only server admins can add bots, so the club President opened the invite link. Then came the two modes, MTS and public, each with its own context.
 
 ### Persona and context (Dec 8 night)
 
-> He should just say he's Elon Musk instead of the Agentic AI bot. Give him a good, refined personality. Stop having him ask people to pitch apps, and make it more natural.
+| Time | Prompt |
+|-|-|
+| 9:40 PM | He should just say he's Elon Musk instead of the Agentic AI bot. Give him a good, refined personality. Also stop having him ask people to pitch apps, and make it more natural. |
+| 9:44 PM | It needs the full context and has to understand roles. Look at the testing feedback so far. It should be able to answer questions like "who is the president of the club". Make it ping people when their names come up, like Dario does. Right now it still thinks it's the Agentic AI bot; it should be Elon Musk. |
+| 9:46 PM | It isn't working in the MTS channels. It should still be Elon Musk there, but with the MTS context. |
+| 9:48 PM | We gave him the MTS role. Does it work in MTS now? |
+| 9:51 PM | Make his language sound more like him: how he thinks and writes in his posts on X. Make sure the bot is fully up to date on MTS, and that the AWS project is set up so memory can pull relevant context into answers. Right now replies in MTS, which is my main focus, are short and terse. They need good structured output like Dario. He also needs to be more intelligent. |
+| 10:00 PM | All of this has to run in AWS. No local setup unless it's just for testing. |
+| 10:03 PM | Create a thread under MTS and test pulling context with things you already know as my Aside agent. If it fails to retrieve something, improve it. Be critical of its tone, quality and length. |
+| 10:10 PM | That message didn't get sent. |
+| 10:12 PM | Reply to the member who asked about privacy yourself, and make sure it's handled: MTS context should never leak into #general. |
+| 10:36 PM | Continue, I'm back. |
+| 10:40 PM | Keep refining the bot so it sounds more natural, gives better and more complete replies, is secure, and can talk about past and upcoming publicly announced events. It should be very cool, like Elon Musk. Also reset today's counts and raise the limit from 15 to 50 messages per person per day. |
+| 10:54 PM | In #general it doesn't seem to know it has 100 messages a day (let's make it 100). Since it runs on Grok, it can share its model specs, with some personality, the way Elon would answer if someone asked what AI he uses. It has trouble tagging more than 5 people, so fix that. And make it sound more like Elon in both #general and MTS, based on his voice, tone and posts, though that probably matters more in #general than in MTS. |
+| 11:05 PM | Address the critique in the elon bot testing thread. It should know people's real names, and it should be fed their LinkedIn profiles for context. It should have every bit of context possible. Make it more like Elon and more fun in #general, since it's a multipurpose chatbot and agent there. Do better than Dario. |
+| 11:24 PM | Make it able to read Notion links, do research and use the web. It has to tag people properly; it missed someone when a member asked. It has to sound more like Musk. Give MTS 250 messages a day and the heavier tools: the internet and internal docs like Notion, Google Docs and Wispr Flow notes. People in #general should feel like they're talking to Elon Musk; the voice should really be there, and he should know the server's members well. Make the context better everywhere. Overhaul it.<br>Also resume the LinkedIn subagent so it keeps going, and work on this too. |
+| 11:41 PM | Make sure it has all the context and its tone and voice are perfect and Elon-like. Then draft a message for the MTS channel from me that doesn't tag anyone, has a short list of what you can do with the bot like Dario's, and says Elon Musk is finally ready. Once the fully working version is deployed, with the right context for whatever channel or thread it's mentioned in, keep improving the context. |
+| 11:48 PM | Now can you draft the message? |
+| 11:49 PM | Now can you draft the message? You can keep working on the changes too. |
+| 11:52 PM | Draft the announcement for the MTS channel. |
 
-> It needs the full context and has to understand roles. Look at the testing feedback so far. It should be able to answer questions like "who is the president of the club". Make it ping people when their names come up, like Dario does. It still thinks it's the Agentic AI bot; it should be Elon Musk.
-
-Result: live roles, pings and the Elon persona.
-
-> It isn't working in the MTS channels. It should still be Elon Musk there, but with the MTS context.
-
-Result: the bot couldn't see the private category. Once the club gave it the MTS role, it indexed about 2,500 MTS messages.
-
-> Make his language sound more like him: how he thinks and writes in his posts on X. Make sure the bot is fully up to date on MTS, and that the AWS project is set up so memory can pull relevant context into answers. Right now replies in MTS, which is my main focus, are short and terse. They need good structured output like Dario. He also needs to be more intelligent.
-
-Result: the voice guide, the full MTS archive in the prompt, semantic memory and structured MTS answers.
-
-> All of this has to run in AWS. No local setup except for testing.
-
-> Create a thread under MTS and test pulling context with things you already know. If it fails to retrieve something, improve it. Be critical of its tone, quality and length.
-
-Result: the test thread and the critique loop used for the rest of the build.
-
-> Reply to the member who asked about privacy yourself, and make sure it's handled: MTS context should never leak into #general.
-
-Result: leak tests from #general as a non-MTS member, then a reply in the test thread saying what was checked.
-
-> Keep refining it so it sounds more natural, gives better and more complete replies, is secure, and can talk about past and upcoming publicly announced events. It should be very cool, like Elon Musk. Also reset today's counts and raise the limit from 15 to 50 messages per person per day.
-
-> Make it 100 messages a day, and make sure it knows that in #general too. Since it runs on Grok, it can share its model specs, with some personality, the way Elon would answer if someone asked what AI he uses. It has trouble tagging more than 5 people, so fix that. And make it sound more like Elon in both #general and MTS, based on his voice, tone and posts, though this probably counts more in #general than in MTS.
-
-> Address the critique in the test thread. It should know people's real names, and it should be fed their LinkedIn profiles for context. It should have every bit of context possible. Make it more like Elon and more fun in #general, since it's a multipurpose chatbot and agent there. Do better than Dario.
-
-Result: the people directory and LinkedIn summaries.
-
-> Make it able to read Notion links, do research and use the web. It has to tag people properly; it missed someone it named. It has to sound more like Musk. Give MTS 250 messages a day and the heavier tools: the internet and internal docs like Notion, Google Docs and Wispr Flow notes. People in #general should feel like they're talking to Elon Musk; the voice should really be there, and he should know the server's members well. Make the context better everywhere. Overhaul it.
-
-Result: the docs reader, web search and per-place tool sets.
-
-> Make sure it has all the context and its tone and voice are perfect and Elon-like. Then draft a message for the MTS channel from me that doesn't tag anyone, has a short list of what you can do with the bot like Dario's, and says Elon Musk is finally ready. After the fully working version is deployed, with context right for whatever channel or thread it's mentioned in, keep improving the context.
-
-Result: the launch announcement.
+Result: live roles, pings and the Elon persona. The bot couldn't see the private category at first; once the club gave it the MTS role, it indexed about 2,500 MTS messages. Then the voice guide, the full MTS archive in the prompt, semantic memory, structured MTS answers, and the test thread with the critique loop used for the rest of the build. Leak tests ran from #general as a non-MTS member before the privacy reply. After that came the people directory, LinkedIn summaries, the docs reader, web search, per-place tool sets and the launch announcement.
 
 ### Privacy, admin and status (Dec 9 morning)
 
-> We don't need to keep web search to MTS; #general is fine too. There doesn't have to be a token cap. I'm fine with the token spend.
+| Time | Prompt |
+|-|-|
+| 12:26 AM | We don't need to keep web search to MTS; #general is fine too. There doesn't have to be a token cap. I'm fine with the token spend, and I have plenty to use in the next two months. |
+| 8:02 AM | Look at the exec channel. It clearly doesn't understand channel and thread context, since MTS members aren't in exec. Read all the channels, see how it's being used and where it goes wrong, and improve it. Overhaul it so it understands context exactly. |
+| 8:26 AM | While you're on that, let Elon Musk do Discord admin work, like cleaning up channels and auto-assigning roles to people who join. Look through the Discord server for context on what to build. The President, me, syafino and Aarav should be able to tell the bot what to do. Do it properly; don't skimp on functionality. |
+| 8:37 AM (side chat) | What's a description for the Elon bot, for open-sourcing it? |
+| 8:46 AM | While you're pushing that, make his Discord status his real X posts that are two or more words long, instead of "@ me in #general". It should update on its own when he posts. When a public event is coming up, it should be on his mind for the 24 hours before it, in a fun way. The X posts come back once the event starts. |
+| 9:35 AM | Make sure the admin actions cover what normal Discord server bots can do. Make it the smartest the bot can be, in #general too, with those actions there. |
+| 9:39 AM (side chat) | How much of the AWS budget has Elon Musk used so far, and is there a better model than Grok 4.3, like Grok 4.7? |
+| 10:15 AM | There are too many actions. Can we just chat with Elon in natural language instead of slash commands? |
+| 10:27 AM | Make sure the bot is set up properly in the server, and find out why this is happening on the Discord account I just created. |
+| 10:30 AM | But it was a different username. |
+| 10:31 AM | OK, but normal people should be fine? |
+| 10:35 AM | What does he mean by "would be cool if it could latek"? |
+| 10:36 AM | Go ahead and build it. |
 
-> Look at the staff channel. It clearly doesn't understand channel and thread context, since not every MTS member is in that channel. Read all the channels, see how it's being used and where it goes wrong, and improve it. Overhaul it so it understands context exactly.
-
-Result: the place model, where an answer only uses what all its readers can open, plus posting and recurring reminders.
-
-> While you're on that, let Elon Musk do Discord admin work, like cleaning up channels and auto-assigning roles to people who join. Look through the Discord server for context on what to build. The President, me and two other execs should be able to tell the bot what to do. Do it properly; don't skimp on functionality.
-
-> His Discord status should be his real X posts that are two or more words long, instead of "@ me in #general". It should update on its own when he posts. When a public event is coming up, it should be on his mind for the 24 hours before it, in a fun way. The X posts come back once the event starts.
-
-> Make sure the admin actions cover what normal Discord server bots can do. Make it the smartest the bot can be, in #general too, with those actions there.
-
-Result: MEE6, Dyno and Carl-bot parity, and the President re-authorized the bot with the bigger permission set.
-
-> There are too many actions. Can we just chat with Elon in natural language instead of slash commands?
-
-Result: `/mod` removed. Admin is plain chat, and destructive actions wait for a "yes".
-
-> Make sure the bot is set up properly in the server.
-
-Result: auto-roles turned on for new members.
-
-> What does he mean by "would be cool if it could latek"?
-
-Result: a member meant LaTeX. The bot had answered a math question with raw LaTeX, which Discord doesn't render.
-
-> Go ahead and build it.
-
-Result: formula images and Unicode for inline math.
+Result: the place model, where an answer only uses what all its readers can open, plus posting to other channels and recurring reminders. Admin and moderation reached MEE6, Dyno and Carl-bot parity, and the President re-authorized the bot with the bigger permission set. The status shows Elon's X posts and upcoming events. Grok 4.6 and 4.7 weren't available in us-east-2, so it stayed on 4.3. `/mod` was removed: admin is plain chat, and destructive actions wait for a "yes". Auto-roles were turned on for new members. "Latek" meant LaTeX: the bot had answered a math question with raw LaTeX, which Discord doesn't render, so it now sends formula images and Unicode for inline math.
 
 ### Open source (Dec 9)
 
-> Open source the bot by putting everything into the elonmusk GitHub folder. Don't commit or push yet. Make sure all the bot code is there, plus how it works, how it's configured and the README, all set up properly.
+| Time | Prompt |
+|-|-|
+| 10:54 AM | Open source the bot by putting everything into the elonmusk GitHub folder. Don't commit or push yet. Make sure all the bot code is there, plus how it works, how it's configured and the README, all set up properly. |
+| 10:58 AM | From now on, work in the elonmusk folder whenever you work on the bot. Move everything there and gitignore what should stay private. Other people should be able to work on it, but they need to ask me for the AWS project config first. |
+| 11:18 AM | In the docs, explain more clearly how I set it up, in a new file that includes clean versions of the prompts I used to build the bot. |
 
-> From now on, work in the elonmusk folder whenever you work on the bot. Move everything there and gitignore what should stay private. Other people should be able to work on it, but they need to ask me for the AWS project config first.
-
-> In the docs, explain more clearly how I set it up, in a new file that includes clean versions of the prompts I used to build the bot.
-
-Result: this page.
+Result: this repo and this page.
 
 ### Exec, tiers and self-improvement (Dec 9)
 
-> Commit and push. Also look at the exec channel and fix what's wrong there. And make Elon self-improving: it should get better based on feedback it sees in the MTS and exec channels.
+| Time | Prompt |
+|-|-|
+| 11:25 AM | Commit and push. Also look at the exec channel and fix what's wrong there. And make Elon self-improving: it should get better based on feedback it sees in the MTS and exec channels. |
+| 11:27 AM | Make exec its own context, the way MTS is separate. It's a level above MTS, so MTS shouldn't get context from exec, and #general shouldn't get context from either. |
+| 11:27 AM | Don't only add restrictions, and don't make it follow what people say word for word. It should take their feedback as suggestions. |
+| 11:34 AM | Keep improving it and make sure it keeps working. |
 
-> Make exec its own context, the way MTS is separate. It's a level above MTS, so MTS shouldn't get context from exec, and #general shouldn't get context from either.
-
-> Don't only add restrictions, and don't make it follow what people say word for word. It should take their feedback as suggestions.
-
-> Keep improving it and make sure it keeps working.
+Result: exec as its own tier above MTS, lessons the bot learns from feedback in MTS and exec, unit tests, lint, a deploy gate with automatic rollback, and a nightly health and fix run.
 
 ### Transparency (Dec 9)
 
-> If someone wants to work on it, are there files they need that aren't public?
+| Time | Prompt |
+|-|-|
+| 2:09 PM | Make sure the open-source repo hasn't pushed any secrets or internal context. |
+| 2:29 PM | If someone wants to work on it, are there files they need that aren't public? |
+| 2:33 PM | We want to be as transparent as possible, so only gitignore what's absolutely necessary, like internal MTS and exec context. |
+| 2:43 PM | For how it was set up, also give the specific prompts I used. |
+| 2:46 PM | Remove the swearing and make them clean prompts. Undo that commit and fix it. |
 
-> We want to be as transparent as possible, so only gitignore what's absolutely necessary, like internal MTS and exec context.
-
-Result: the live config, the AWS settings and the club text moved into git. Only secrets, the database, the people directory and the MTS/exec notes stay out, and `npm run check` enforces that.
+Result: no secrets had been pushed, but internal names and notes had, so they were replaced with placeholders and the history was rewritten. Then the live config, the AWS settings and the club text moved into git. Only secrets, the database, the people directory and the MTS/exec notes stay out, and `npm run check` enforces that. Last, this full list of prompts.
