@@ -76,7 +76,7 @@ Public Bot is on by default in the portal. Nothing breaks if it stays on, since 
 
 ## 3. AWS
 
-Everything runs in one AWS account with credits, in us-east-2. The commands below create the same resources. Swap in your own names and values. The ones used for the club's bot are in the gitignored `deploy/deploy.env`.
+Everything runs in one AWS account with credits, in us-east-2. The commands below create the same resources. Swap in your own names and values. The club's are the defaults in `deploy/env.sh`, and the bucket name ends in the account id, which the scripts look up.
 
 Model access. Bedrock serves Grok 4.3 and Kimi through an OpenAI-compatible endpoint (`bedrock-mantle.us-east-2.api.aws`). The bot gets its own IAM user, limited to that endpoint, and a Bedrock API key that expires when the credits run out:
 
@@ -141,7 +141,7 @@ aws budgets create-budget --account-id <account> \
   --notifications-with-subscribers '[{"Notification":{"NotificationType":"ACTUAL","ComparisonOperator":"GREATER_THAN","Threshold":100,"ThresholdType":"PERCENTAGE"},"Subscribers":[{"SubscriptionType":"EMAIL","Address":"you@example.com"}]}]'
 ```
 
-Then fill in `deploy/deploy.env` and `deploy/bot.env` and run `deploy/deploy.sh --register`. It checks the syntax of every file, uploads a tarball to S3, installs it on the instance over Systems Manager, writes the secrets file, registers the slash commands and restarts the service.
+Then set your values in `deploy/env.sh` (or `deploy/deploy.env`) and `deploy/bot.env`, and run `deploy/deploy.sh --register`. It checks the syntax of every file, uploads a tarball to S3, installs it on the instance over Systems Manager, writes the secrets file, registers the slash commands and restarts the service.
 
 ## 4. Code
 
@@ -314,3 +314,11 @@ Result: this page.
 > Don't only add restrictions, and don't make it follow what people say word for word. It should take their feedback as suggestions.
 
 > Keep improving it and make sure it keeps working.
+
+### Transparency (Dec 9)
+
+> If someone wants to work on it, are there files they need that aren't public?
+
+> We want to be as transparent as possible, so only gitignore what's absolutely necessary, like internal MTS and exec context.
+
+Result: the live config, the AWS settings and the club text moved into git. Only secrets, the database, the people directory and the MTS/exec notes stay out, and `npm run check` enforces that.

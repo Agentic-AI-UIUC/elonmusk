@@ -27,11 +27,12 @@ You need Node 24 or newer, a Discord application with a bot user, and an OpenAI-
 git clone https://github.com/Agentic-AI-UIUC/elonmusk.git
 cd elonmusk
 npm ci
-cp .env.example .env                      # DISCORD_TOKEN, LLM_API_KEY
-cp deploy/bot.env.example deploy/bot.env  # server, channel and role ids, model settings
-npm run register:dev                      # registers the slash commands in GUILD_ID
-npm run dev                               # starts the bot with both env files
+cp .env.example .env    # your token and LLM key, plus your test server's ids
+npm run register:dev    # registers the slash commands in GUILD_ID
+npm run dev             # starts the bot with deploy/bot.env, then .env on top
 ```
+
+`deploy/bot.env` is the club's live config, and it's in git. Whatever you set in `.env` wins over it, so your own server's ids go in `.env` and the club's file stays untouched.
 
 `npm run dev` logs in with whatever token is in `.env`. If that is the production token, you now have two copies of the live bot answering every message. Use your own test application and a throwaway server for local work.
 
@@ -53,7 +54,7 @@ Add `--live yes` only when you really want it to act (post, schedule, moderate).
 
 ## Working on the production bot
 
-The live bot runs on a single EC2 instance in the club's AWS account. The code here is everything you need to run your own copy. Deploying to the club's bot needs AWS access plus the real config files (`deploy/deploy.env`, `deploy/bot.env`, `knowledge/people*.json`), none of which are in git. Ask Rishabh ([@rishabhcli](https://github.com/rishabhcli)) for them first. See [CONTRIBUTING.md](CONTRIBUTING.md).
+The live bot runs on a single EC2 instance in the club's AWS account. The code here is everything you need to run your own copy. Its config, AWS settings and club text are all in this repo. Deploying to it needs AWS access to the club's account plus the few files that stay private: the people directory (`knowledge/people*.json`, members' personal data) and `knowledge/internal-notes.md` (MTS and exec context). Ask Rishabh ([@rishabhcli](https://github.com/rishabhcli)) for them first. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Stack
 

@@ -2,7 +2,7 @@
 
 Production is one small EC2 instance managed only through AWS Systems Manager (SSM): no SSH and no inbound ports. Releases go through S3, and secrets live in SSM Parameter Store.
 
-To deploy the club's bot you need AWS access to the club's account and the real `deploy/deploy.env` and `deploy/bot.env` (plus `knowledge/people.json`, `knowledge/people.linkedin.json`, `knowledge/club.md` and `knowledge/internal-notes.md`, so releases keep them). None of these are in git, and `deploy.sh` refuses to run without the knowledge files unless you pass `--allow-missing-knowledge`. Ask Rishabh ([@rishabhcli](https://github.com/rishabhcli)) for them.
+To deploy the club's bot you need AWS access to the club's account as a local AWS CLI profile (put `AWS_PROFILE=...` in `deploy/deploy.env` if it isn't your default), plus the private files `knowledge/people.json`, `knowledge/people.linkedin.json` and `knowledge/internal-notes.md`, so releases keep them. Everything else is in git: `deploy/bot.env` is the live config and `deploy/env.sh` holds the AWS settings. `deploy.sh` refuses to run without the private files unless you pass `--allow-missing-knowledge`. Ask Rishabh ([@rishabhcli](https://github.com/rishabhcli)) for them.
 
 ## Layout
 
@@ -37,7 +37,7 @@ Whoever deploys needs `ec2:DescribeInstances`, `ssm:SendCommand` and `ssm:GetCom
 
 ## Scripts
 
-All of them read `deploy/deploy.env` through `env.sh`.
+All of them load `env.sh`, which holds the club's AWS settings and reads your optional `deploy/deploy.env`. The bucket is `elon-musk-bot-deploy-<account id>`, worked out from whatever credentials you're using.
 
 ```sh
 deploy/deploy.sh                 # verify, upload, npm ci, restart, health check (rolls back on failure)
@@ -84,9 +84,9 @@ Stop the bot: `systemctl disable --now elon-musk-bot` through `remote.sh`, or st
 
 [docs/HOW-IT-WAS-BUILT.md](../docs/HOW-IT-WAS-BUILT.md#3-aws) has the full command for each step.
 
-1. Create the S3 bucket with the two 30-day lifecycle rules, the instance role above, and a security group with no inbound rules.
+1. Create the S3 bucket (`elon-musk-bot-deploy-<account id>`, or set `BUCKET`) with the two 30-day lifecycle rules, the instance role above, and a security group with no inbound rules.
 2. Put the two secrets in Parameter Store under `SSM_PREFIX`.
 3. Launch a t4g.small with Amazon Linux 2023 arm64, the role, the security group, `deploy/user-data.sh` as user data, and the Name tag from `INSTANCE_NAME`.
-4. Fill in `deploy/deploy.env` and `deploy/bot.env`, then run `deploy/deploy.sh --register`.
+4. Change the defaults in `deploy/env.sh` (or override them in `deploy/deploy.env`) and the ids in `deploy/bot.env`, then run `deploy/deploy.sh --register`.
 
 Rough monthly cost: t4g.small about $12.30, a 16 GB gp3 volume about $1.30, a public IPv4 address about $3.70, S3 under $0.10. About $17 in total, plus model usage.

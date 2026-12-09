@@ -1,21 +1,21 @@
-# dependencies and local state
+# dependencies and local state (the database holds every message the bot has seen)
 node_modules/
 data/
 *.db
 *.db-*
 
-# secrets and real config (copy the *.example files)
+# secrets for local runs (production secrets live in SSM Parameter Store)
 .env
 .env.*
 !.env.example
-deploy/bot.env
+
+# your own AWS CLI profile for the deploy scripts (optional; the club's settings are in deploy/env.sh)
 deploy/deploy.env
 
-# member directory: real names and LinkedIn summaries stay out of git
+# private: members' personal data (Discord ids tied to real names and LinkedIn summaries)
 knowledge/people.json
 knowledge/people.linkedin.json
-# club text and maintainer notes: real names, links and internal pointers stay out of git
-knowledge/club.md
+# private: MTS and exec context
 knowledge/internal-notes.md
 
 # OS / editor noise

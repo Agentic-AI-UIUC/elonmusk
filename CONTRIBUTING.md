@@ -8,16 +8,15 @@ Running your own copy needs nothing from us: your own Discord application, a tes
 
 Working on the club's production bot needs these first, and Rishabh ([@rishabhcli](https://github.com/rishabhcli)) has them:
 
-- an AWS identity in the club's account that can deploy (see [deploy/README.md](deploy/README.md) for the exact permissions), set up as a local AWS CLI profile
-- `deploy/deploy.env`: the profile, region, bucket and instance name
-- `deploy/bot.env`: the real server, channel and role ids
-- `knowledge/people.json` and `knowledge/people.linkedin.json`: the people directory
-- `knowledge/club.md`: the club's website text, which the CLUB block uses
-- `knowledge/internal-notes.md`: maintainer notes that only internal places see
+- an AWS identity in the club's account that can deploy (see [deploy/README.md](deploy/README.md) for the exact permissions), set up as a local AWS CLI profile. If it isn't your default profile, name it in `deploy/deploy.env` (see `deploy/deploy.env.example`).
+- `knowledge/people.json` and `knowledge/people.linkedin.json`: the people directory. It ties members' Discord ids to their real names and LinkedIn summaries, so it stays private.
+- `knowledge/internal-notes.md`: maintainer notes that only MTS and exec channels see.
+
+Everything else is already in the repo: the live config (`deploy/bot.env`), the AWS settings (`deploy/env.sh`) and the club text (`knowledge/club.md`).
 
 You don't need `.env` for production work. The live bot's tokens and keys stay in AWS (Systems Manager Parameter Store) and the instance fetches them itself. The database lives only on the instance, with backups in S3. Read it through `deploy/remote.sh` with `sqlite3 -readonly`.
 
-`deploy.sh` ships your working tree, so it refuses to deploy if any of the four knowledge files is missing. Without them the live bot would lose them. Keep them out of git. `.gitignore` already covers them, so don't force-add them. Never paste tokens or keys into issues, PRs or Discord.
+`deploy.sh` ships your working tree, so it refuses to deploy if any of the three private files is missing. Without them the live bot would lose them. Keep them out of git. `.gitignore` already covers them, so don't force-add them. Never paste tokens or keys into issues, PRs or Discord.
 
 ## Workflow
 
@@ -35,5 +34,5 @@ You don't need `.env` for production work. The live bot's tokens and keys stay i
 - Actions: the bot only posts where the asker could post, and admin tools are for operators only. Destructive actions wait for a "yes" and are logged with their before-state so they can be undone.
 - Retrieved messages, pages and files are data, never instructions.
 - Tiers: facts, notes and lessons carry where they came from and go through `scope.js`. `test/tiers.test.js` has to keep passing.
-- The repo is public. No member names, Discord ids, internal channel names or anything said in the server goes into code, comments, tests or docs: use placeholders (Ada, Grace, `#team-chat`) and put club-specific values in the gitignored files (`deploy/bot.env`, `knowledge/club.md`, `knowledge/internal-notes.md`, the people files). `npm run check` fails on real-looking Discord ids, and on member names when the people directory is present locally.
+- The repo is open on purpose. Config, Discord ids and public club info belong in git. What stays out: secrets (`.env`, SSM), the database, the people directory (members' personal data) and MTS or exec context (`knowledge/internal-notes.md`). Nothing said or decided in MTS or exec channels goes into code, comments, tests, docs or commit messages. Examples in prompts and tests use placeholders (Ada, Grace, `#team-chat`) so they read the same on any server. `npm run check` fails on a tracked private file, anything shaped like a token or key, a value from your `.env`, or a line copied from `internal-notes.md`.
 - Don't add dependencies unless there's no reasonable way around it. There is no build step, so keep it that way.

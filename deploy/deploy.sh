@@ -2,13 +2,13 @@
 # Usage: deploy/deploy.sh [--no-restart] [--register]
 set -euo pipefail
 . "$(dirname "$0")/env.sh"; need_bucket
-[ -f "$(dirname "$0")/bot.env" ] || { echo "deploy/bot.env is missing: copy deploy/bot.env.example (ask the maintainer for the real one)" >&2; exit 1; }
+[ -f "$(dirname "$0")/bot.env" ] || { echo "deploy/bot.env is missing; it is in git, so restore it with: git checkout deploy/bot.env" >&2; exit 1; }
 RESTART=1; REGISTER=0; ALLOW_MISSING=0
 for a in "$@"; do case $a in --no-restart) RESTART=0;; --register) REGISTER=1;; --allow-missing-knowledge) ALLOW_MISSING=1;; *) echo "unknown flag $a" >&2; exit 1;; esac; done
-# The release is a tarball of this working tree, so gitignored knowledge files that are missing here
+# The release is a tarball of this working tree, so private (gitignored) knowledge files missing here
 # would vanish from the live bot. Refuse unless that's on purpose.
 MISSING=""
-for f in knowledge/people.json knowledge/people.linkedin.json knowledge/club.md knowledge/internal-notes.md; do
+for f in knowledge/people.json knowledge/people.linkedin.json knowledge/internal-notes.md; do
   [ -f "$(dirname "$0")/../$f" ] || MISSING="$MISSING $f"
 done
 if [ -n "$MISSING" ] && [ "$ALLOW_MISSING" != 1 ]; then

@@ -2,6 +2,7 @@
 //   1. syntax of every file,
 //   2. named imports that the target module doesn't export (the Dec 8 crash loop was one of these),
 //   3. every src module actually loading (link errors, top-level throws),
+//   4. nothing private in git: no secrets, no database, no people directory, no MTS/exec notes.
 // Lint (undefined names) and unit tests run separately: `npm run lint`, `npm test`.
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, mkdtempSync } from 'node:fs';
@@ -55,26 +56,43 @@ try {
   { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 });
 } catch (e) { fail(`module load failed\n${String(e.stderr || e.message).split('\n').filter((l) => /^load |Error/.test(l)).join('\n')}`); }
 
-// Public repo: no real Discord ids, and (when the private people directory is present locally) no
-// member names or handles in anything git tracks. Placeholders (Ada, Grace, 000..., 1000...0N) are fine.
-const tracked = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter((f) => f && !/^knowledge\/.*\.json$|package-lock\.json$/.test(f));
-const PUBLIC_IDS = new Set(['159985870458322944']); // MEE6, a public bot account used as a ban-by-id target
-const NAMED_ON_PURPOSE = new Set(['rishabh', 'rishabh bansal', 'rishabhcli']); // the maintainer, named in the docs as the contact
-const peopleFile = join(root, 'knowledge', 'people.json');
-let people = [];
-try {
-  const raw = JSON.parse(readFileSync(peopleFile, 'utf8'));
-  for (const p of Array.isArray(raw) ? raw : raw.people || Object.values(raw)) {
-    if (p.name && /\s/.test(p.name.trim())) people.push(p.name.trim().toLowerCase());
-    for (const h of [p.discord, p.handle, p.username]) if (h && String(h).length >= 5) people.push(String(h).toLowerCase());
-  }
-} catch { /* no people directory (CI, fresh clones): ids are still checked */ }
+// The repo is public on purpose: config, Discord ids and the club text are in git. What must never be:
+// the private files, anything shaped like a token or key, a value from your local .env, or a line
+// copied out of knowledge/internal-notes.md (MTS/exec context).
+const tracked = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
+const PRIVATE = [/(^|\/)\.env$/, /(^|\/)\.env\.(?!example$)/, /^data\//, /\.db(-[a-z]+)?$/, /^deploy\/deploy\.env$/,
+  /^knowledge\/people(\.linkedin)?\.json$/, /^knowledge\/internal-notes\.md$/];
+for (const f of tracked) if (PRIVATE.some((re) => re.test(f))) fail(`${f} is private and must not be in git: git rm --cached ${f}`);
+const SECRET_SHAPES = [
+  ['a Discord bot token', /\b[MNO][A-Za-z\d_-]{23,27}\.[A-Za-z\d_-]{6}\.[A-Za-z\d_-]{27,40}\b/],
+  ['a Discord webhook URL', /discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]{30,}/],
+  ['an xAI key', /\bxai-[A-Za-z\d]{30,}/],
+  ['an OpenAI/Anthropic-style key', /\bsk-(?:proj-|ant-)?[A-Za-z\d_-]{32,}/],
+  ['a Bedrock API key', /\b(?:ABSK[A-Za-z\d+/=]{40,}|bedrock-api-key-[A-Za-z\d+/=]{40,})/],
+  ['an AWS access key id', /\b(?:AKIA|ASIA)[A-Z\d]{16}\b/],
+  ['an AWS secret key', /aws_secret_access_key\s*[=:]\s*["']?[A-Za-z\d/+]{40}/i],
+  ['a GitHub token', /\b(?:gh[pousr]_[A-Za-z\d]{36,}|github_pat_[A-Za-z\d_]{40,})/],
+  ['a Slack token', /\bxox[abprs]-[A-Za-z\d-]{10,}/],
+  ['a private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
+];
+const readOr = (f, d = '') => { try { return readFileSync(f, 'utf8'); } catch { return d; } };
+const localSecrets = [];
+for (const line of readOr(process.env.CHECK_ENV_FILE || join(root, '.env')).split('\n')) {
+  const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*["']?(.*?)["']?\s*$/);
+  if (m && /TOKEN|KEY|SECRET|PASSWORD/.test(m[1]) && m[2].length >= 12) localSecrets.push([m[1], m[2]]);
+}
+const exampleNotes = new Set(readOr(join(root, 'knowledge', 'internal-notes.example.md')).split('\n').map((l) => l.trim()));
+const notes = readOr(join(root, 'knowledge', 'internal-notes.md')).split('\n').map((l) => l.trim()).filter((l) => l.length >= 24 && !exampleNotes.has(l));
+let scanned = 0;
 for (const f of tracked) {
-  let s; try { s = readFileSync(join(root, f), 'utf8'); } catch { continue; }
-  for (const m of s.match(/(?<![\d.])\d{17,20}(?![\d.])/g) || []) if (!/^0+$|^10{14,}\d{1,3}$/.test(m) && !PUBLIC_IDS.has(m)) fail(`${f}: looks like a real Discord id (${m.slice(0, 4)}…); use a placeholder`);
-  const low = s.toLowerCase();
-  for (const n of people) { if (NAMED_ON_PURPOSE.has(n)) continue; const re = new RegExp(`(^|[^a-z0-9_])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9_]|$)`); if (re.test(low)) fail(`${f}: names a real member ("${n.slice(0, 3)}…"); use a placeholder`); }
+  if (f === 'package-lock.json') continue;
+  const s = readOr(join(root, f), null);
+  if (s == null || s.includes('\u0000')) continue;
+  scanned++;
+  for (const [what, re] of SECRET_SHAPES) if (re.test(s)) fail(`${f}: contains what looks like ${what}`);
+  for (const [k, v] of localSecrets) if (s.includes(v)) fail(`${f}: contains the value of ${k} from your .env`);
+  for (const l of notes) if (s.includes(l)) fail(`${f}: contains a line from knowledge/internal-notes.md (MTS/exec context)`);
 }
 
 if (bad) process.exit(1);
-console.log(`check ok: ${files.length} files parse, imports resolve, ${mods.length} modules load, no real ids${people.length ? ' or member names' : ''} in tracked files`);
+console.log(`check ok: ${files.length} files parse, imports resolve, ${mods.length} modules load, ${scanned} tracked files hold no secrets or internal notes`);

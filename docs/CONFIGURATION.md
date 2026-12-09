@@ -4,9 +4,9 @@ All settings are environment variables (`src/config.js`). They're split across t
 
 | File | In git | Holds | Template |
 |-|-|-|-|
-| `.env` | no | secrets for local runs | `.env.example` |
-| `deploy/bot.env` | no | server ids, model settings, limits | `deploy/bot.env.example` |
-| `deploy/deploy.env` | no | AWS profile, region, bucket, instance name | `deploy/deploy.env.example` |
+| `.env` | no | secrets for local runs, and your own server's ids | `.env.example` |
+| `deploy/bot.env` | yes | the club's live server ids, model settings and limits | itself: edit it in a fork |
+| `deploy/deploy.env` | no, optional | your AWS CLI profile, if it isn't the default (the club's AWS settings are in `deploy/env.sh`) | `deploy/deploy.env.example` |
 
 `npm run dev`, `npm run ask` and `npm run register:dev` load `deploy/bot.env` and then `.env`, and the later file wins. In production, systemd loads `deploy/bot.env` plus `/opt/elon-musk-bot/secrets.env`, which `deploy/fetch-secrets.sh` writes from SSM Parameter Store on every start.
 
@@ -121,8 +121,8 @@ Bot admins are exempt from the per-user limits. `/bot reset-limits` clears today
 
 `knowledge/` holds what the bot knows about the club beyond Discord itself.
 
-- `club.md`: public text from the club website and GitHub. It goes into every prompt as the CLUB block (first 9,000 characters). It's gitignored because the website's team page lists members by name; `club.example.md` shows the shape.
-- `internal-notes.md`: optional maintainer notes for internal places only (MTS and staff channels), such as which internal doc tracks tasks. Gitignored; see `internal-notes.example.md`.
+- `club.md`: public text from the club website and GitHub. It goes into every prompt as the CLUB block (first 9,000 characters). It's in git, since everything in it is already public on the website and GitHub.
+- `internal-notes.md`: optional maintainer notes for internal places only (MTS and staff channels), such as which internal doc tracks tasks. It's MTS and exec context, so it's gitignored; see `internal-notes.example.md`.
 - `people.json`: the people directory, mapping Discord ids to real names, club roles, nicknames and LinkedIn URLs. It powers the PEOPLE block, real-name mentions ("Ada (@adalove)") and name-to-ping matching.
 - `people.linkedin.json`: public LinkedIn summaries (headline, education, experience, projects, awards), matched to `people.json` by LinkedIn URL or name.
 
@@ -138,6 +138,6 @@ The code is generic. These files hold text written for Agentic AI @ UIUC, so cha
 - `src/voice.js`: the voice guide measured from Elon's real posts
 - `src/briefing.js`: the briefing prompts name the club
 - `src/presence.js`: the X account (`HANDLE`) and the topic filter for the status
-- `knowledge/club.md`, `knowledge/internal-notes.md` and the people files (all gitignored)
-- `ADMIN_CONTACTS`, `STAFF_CHANNEL_HINT`, `INFO_CHANNEL_NAMES` in `deploy/bot.env`
+- `knowledge/club.md`, plus `knowledge/internal-notes.md` and the people files (both gitignored)
+- the ids and `ADMIN_CONTACTS`, `STAFF_CHANNEL_HINT`, `INFO_CHANNEL_NAMES` in `deploy/bot.env`, and the AWS names in `deploy/env.sh`
 - `GITHUB_ORG`
