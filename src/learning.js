@@ -84,6 +84,11 @@ function episodeFor(u, refs) {
       ...pend.map((p) => `waiting for a yes: ${truncate(p.summary, 120)} [${p.status}]`),
       ...rem.map((r) => `reminder #${r.id} [${r.status}]`)].join('; ') || 'nothing recorded'}`,
   ];
+  // The layered pipeline's own record: which path the router picked and what the fact-check caught before posting.
+  try {
+    const L = u.layers ? JSON.parse(u.layers) : null;
+    if (L?.route) lines.push(`Path: ${L.route.kind} (${L.route.why})${L.verify ? `; fact-check ${L.verify.ok ? 'passed' : `caught: ${L.verify.issues.map((i) => truncate(i, 160)).join(' | ')}`}` : ''}`);
+  } catch {}
   if (humans.length) lines.push('Then:', ...humans.map((m) => `  (${ref(m)}) ${m.author_name}: ${truncate(m.content, 300)}`));
   return { text: lines.join('\n'), ids: new Set(humans.map((m) => m.id)) };
 }
@@ -136,6 +141,7 @@ How to judge:
 - One person's opinion about policy (who may use him, what he's for) is not a lesson by itself. If it's a real product question, file it as a code issue of kind "request" so the maintainers decide.
 - Don't restate rules he already follows. Don't write lessons about one-off facts (dates, who owns what); those live in the archive.
 - A lesson must say what to do, in one or two plain sentences, as an instruction to Elon ("When an operator answers a go-ahead with a bare yes, confirm the waiting action right away instead of asking again.").
+- Episodes may carry a "Path" line: the router's pick for that ask (banter, recall, research, admin, task, web, code, image) and what the fact-check caught before the reply posted. A real question answered on the banter path, or the same kind of catch again and again, is a signal: a lesson if it's about how he answers, a code issue if the router itself picked wrong.
 - If the problem is in the code (a tool that fails, an ability he lacks, a bug, a missing permission), file a code issue instead of a lesson. Say what happened, what should happen, and point at the evidence refs.
 
 You also get the lessons already active here. You may keep them (do nothing), update one (same id, better text), or retire one (it's wrong, outdated or contradicted). Keep the list short: at most ${MAX_LESSONS} active, merging overlaps.
@@ -189,7 +195,7 @@ async function review(g) {
   ].join('\n\n');
   const body = { messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }], max_tokens: 12000, reasoning_effort: 'high' };
   let r;
-  try { r = await chatOnce({ ...MODELS.primary, timeoutMs: 300_000 }, body); } catch (e) {
+  try { r = await chatOnce({ ...MODELS.bulk, timeoutMs: 300_000 }, body); } catch (e) {
     if (!MODELS.fallback.baseURL) throw e;
     const { reasoning_effort: _x, ...rest } = body;
     r = await chatOnce({ ...MODELS.fallback, timeoutMs: 300_000 }, rest);

@@ -112,7 +112,13 @@ function maskLinks(urls) {
 
 // Swap [m123] / (m123) / m123 refs for jump links; drop refs that don't exist.
 // Also strip Discord jump links that point at messages we have never seen (hallucinated ids).
+// Code is never touched: the cleanup below drops empty "()" left by removed refs, which used to turn
+// `c.lower()` into `c.lower` in code answers.
 export function resolveRefs(text, refs) {
+  if (!text) return text;
+  return String(text).split(/(```[\s\S]*?```|`[^`\n]+`)/g).map((seg, i) => (i % 2 ? seg : resolvePlain(seg, refs))).join('');
+}
+function resolvePlain(text, refs) {
   if (!text) return text;
   let out = text;
   if (refs?.size) {

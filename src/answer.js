@@ -1,4 +1,7 @@
 import { MessageFlags, ChannelType } from 'discord.js';
+import { startRecall, HISTORY_Q } from './recall.js';
+import { routeAsk } from './router.js';
+import { tierGuard } from './guard.js';
 import { cfg } from './config.js';
 import { q, getSetting } from './db.js';
 import { splitMessage, localParts, truncate, fmtTime } from './util.js';
@@ -178,15 +181,56 @@ export function contextNotes({ qText, probe = qText, operator, isOp = operator, 
 // "What color is X", "who has X": answered from the live guild, put right next to the question so the model
 // can't prefer its own earlier messages (on Dec 9 it repeated "#5865F2", a color it had promised and never set).
 export const ROLE_STATE_Q = /\b(colou?rs?|hex|who (?:has|have|holds?|got)|holders?|holding|assigned|has (?:the|it|them)|anyone (?:in|with|has))\b/i;
-export function liveRoleFacts(guild) {
+const KEY_PERMS = ['Administrator', 'ManageGuild', 'ManageRoles', 'ManageChannels', 'KickMembers', 'BanMembers', 'ModerateMembers', 'ManageMessages', 'ManageThreads', 'MentionEveryone', 'ViewAuditLog'];
+export function liveRoleFacts(guild, { perms = false } = {}) {
   const roles = [...(guild?.roles?.cache?.values?.() ?? [])].filter((r) => r.id !== guild.id && !r.managed).sort((a, b) => b.position - a.position);
   if (!roles.length) return '';
   const hex = (c) => (c ? `#${c.toString(16).padStart(6, '0').toUpperCase()}` : 'no color (default)');
   return roles.slice(0, 40).map((r) => {
     const ms = [...(r.members?.values?.() ?? [])].filter((m) => !m.user?.bot);
     const who = !ms.length ? 'nobody' : ms.length <= 12 ? ms.map((m) => `@${m.user?.username || m.displayName}`).join(', ') : `${ms.length} members`;
-    return `- ${r.name}: ${hex(r.color)}, held by ${who}`;
+    const p = perms && r.permissions?.has ? KEY_PERMS.filter((f) => { try { return r.permissions.has(f, false); } catch { return false; } }) : null;
+    return `- ${r.name}: ${hex(r.color)}, held by ${who}${p ? `; role-level powers: ${p.length ? p.join(', ') : 'none (only channel overrides)'}` : ''}`;
   }).join('\n');
+}
+
+// Router input for an ask: images, operator, a parked admin action, the place and the recent chat.
+export function planRoute({ qText, message = null, place, member, channelId, recent = '', dry = false }) {
+  const images = [...(message?.attachments?.values?.() ?? [])].filter((a) => a.contentType?.startsWith('image/')).length;
+  const operator = isOperator(member) && !!place;
+  let pendingAdmin = false;
+  try { pendingAdmin = operator && pendingHere(channelId, { dry }).length > 0; } catch {}
+  return routeAsk(qText, { images, operator, adminAsk: isAdminAsk(qText), pendingAdmin, place, recent });
+}
+
+// The layered pipeline's per-question state, shared by live answers, the dry-run CLI and the eval:
+//   router        ctx.route (planRoute) picks the path: effort, model tier, memory read, fact-check, slim prompt
+//   memory layer  history questions start the full read now, in parallel (deep_recall reuses it)
+//   cache         one Bedrock conversation id per place, so its long prompt stays cached
+//   fact-check    live server state + the recent chat for verify.js
+// Returns a note for the context.
+export function primeLayers(ctx, { qText, probe, contextText, place, guild, channelMapText = '', empty = false }) {
+  ctx.convId = `main-${place?.baseId || ctx.channelId}-${place?.mode || ctx.mode}${ctx.route?.slim ? '-slim' : ''}`;
+  ctx.recent = String(contextText || '').slice(-8000);
+  ctx.historyQ = HISTORY_Q.test(qText || '') || STRUCTURE_Q.test(probe || qText || '');
+  ctx.layers ||= [];
+  if (!ctx.route) ctx.route = routeAsk(empty ? '' : qText, { place, recent: ctx.recent, operator: !!ctx.isOperator && !!place, adminAsk: ctx.adminAsk });
+  const internal = !!place && !place.public;
+  ctx.liveFacts = () => [`Roles (live):\n${liveRoleFacts(guild, { perms: internal })}`, channelMapText ? `Channels and threads this audience can see (live):\n${channelMapText}` : ''].filter(Boolean).join('\n\n');
+  if (!place || !ctx.route.recall) return '';
+  if (ctx.route.recall === 'tool') return `\n\nNote: deep_recall is your memory layer, a 1M-context model that reads the full history of every channel this audience can see. It takes 20-40 seconds, so answer from the knowledge blocks${place && !place.public ? ', the archive' : ''} and a search_messages call or two first. Call deep_recall only when those don't settle it, or when the answer spans weeks or several channels.`;
+  ctx.recall = startRecall({ guild, botId: ctx.client?.user?.id, place, question: qText, recent: ctx.recent.split('\n').slice(-25).join('\n'), askerName: ctx.asker?.name, acct: ctx.layers });
+  return `\n\nNote: your memory layer (a 1M-context model) is reading the full history of every channel this audience can see for this question right now. For anything about this server's past (people, projects, decisions, events, who said or built what, plans, status), call deep_recall first and build on its evidence and links. Live state (roles, channels, permissions) comes from Discord and tools, not memory.`;
+}
+
+// After the answer: total cost and cached tokens over every layer, for usage_log and the console.
+export function layerTotals(ctx) {
+  const ls = ctx?.layers || [];
+  return {
+    cost: Number(ls.reduce((a, l) => a + (l.cost || 0), 0).toFixed(5)),
+    cached: ls.filter((l) => l.layer.startsWith('main')).reduce((a, l) => a + (l.cached || 0), 0),
+    summary: ls.map((l) => `${l.layer}:${l.model?.replace(/^.*\./, '') || '?'} ${l.in}/${l.cached}c/${l.out} $${(l.cost || 0).toFixed(3)}`).join(' '),
+  };
 }
 
 // Questions about the club's structure, roles and joining (the restructure). Broad on purpose: the note it adds
@@ -300,7 +344,7 @@ export async function handleQuestion({ client, source, message, interaction, que
     pendingTimer = setTimeout(() => { lastEdit = Date.now(); setStatus(line); }, wait);
   };
 
-  let text = null, res = null, ok = 0, noPing = null;
+  let text = null, res = null, ok = 0, noPing = null, layerState = null, route = null;
   try {
     if (isInt) await interaction.deferReply();
     else {
@@ -317,7 +361,7 @@ export async function handleQuestion({ client, source, message, interaction, que
     const briefing = mode === 'mts' && (!place || place.includesMts) ? await loadBriefing() : null;
     const channelName = channel.isThread?.() ? `${channel.parent?.name ?? 'channel'} > ${channel.name}` : channel.name;
     let archive = null;
-    if (mode === 'mts') { try { archive = archiveFor(guild, client.user.id, place); } catch (e) { console.error('[archive]', e.message); } }
+    if (mode === 'mts') { try { archive = archiveFor(guild, client.user.id, place); } catch (e) { console.error('[archive]', e.message); } } // dropped below on the fast path
     let events = '';
     try { events = await eventsBlock(guild); } catch (e) { console.error('[events]', e.message); }
     let usedToday;
@@ -329,7 +373,6 @@ export async function handleQuestion({ client, source, message, interaction, que
     const reminders = await remindersHere({ channelId: channel.id, asker: { id: userId }, vis });
     const channelMapText = place ? channelMap(place, guild, { q }) : '';
     const operator = isOperator(member) && !!place;
-    const system = systemPrompt({ mode, place, channelMapText, reminders, operator, operatorNames: operator ? operatorNames(guild) : null, asker: { id: userId, name: askerName }, channelName, facts, notes, briefing, archive, events, usedToday, cap: capFor(member), emojis: mode === 'public' ? serverEmojis(guild) : [] });
 
     let contextText = '';
     let images = [];
@@ -340,6 +383,10 @@ export async function handleQuestion({ client, source, message, interaction, que
       // Slash commands: same place-aware context, without a triggering message.
       contextText = await buildContext({ channel, channelId: channel.id, id: '0', createdTimestamp: Date.now() }, client, place).catch(() => '');
     }
+    // Layer 1, the router: what kind of ask this is decides the path (effort, model, memory read, fact-check, prompt).
+    route = planRoute({ qText: stripped || isInt ? qText : '', message: isInt ? null : message, place, member, channelId: channel.id, recent: contextText.slice(-1500) });
+    if (route.slim || route.archive === false) archive = null;
+    const system = systemPrompt({ mode, place, channelMapText, reminders, operator, operatorNames: operator ? operatorNames(guild) : null, asker: { id: userId, name: askerName }, channelName, facts, notes, briefing: route.slim ? null : briefing, archive, events, usedToday, cap: capFor(member), emojis: mode === 'public' ? serverEmojis(guild) : [], slim: route.slim });
 
     // An empty ping is about whatever the chat was just discussing: let the last few lines pick the notes.
     const probe = stripped ? qText : contextText.split('\n').slice(-6).join(' ');
@@ -353,7 +400,10 @@ export async function handleQuestion({ client, source, message, interaction, que
       client, guild, member, asker: { id: userId, name: askerName }, channelId: channel.id, isDM: false,
       isAdmin: admin, isOperator: isOperator(member), answerId: isInt ? interaction.id : message.id, triggerMessageId: isInt ? null : message.id, mode, place, vis, question: qText, adminAsk: isAdminAsk(qText),
       corpus: [system, qText, contextText], // fetch_url may only open URLs that appear in here
+      route, layers: [],
     };
+    layerState = ctx;
+    contextText += primeLayers(ctx, { qText, probe, contextText, place, guild, channelMapText, empty: !stripped && !isInt });
     // Memory: pull past conversations related to the question (by meaning) into context up front.
     // In MTS mode the archive already holds the MTS channels, so recall only adds the rest of the server.
     const skip = archive ? new Set([...archive.refs.values()].map((x) => x.channelId)) : null;
@@ -364,6 +414,10 @@ export async function handleQuestion({ client, source, message, interaction, que
     }
     res = await runAgent({ mode, question: qText, contextText, images, ctx, onStatus, system });
     text = resolveRefs(res.text, archive?.refs);
+    // Last layer: nothing in the reply may point an audience at a channel it can't read.
+    const guarded = tierGuard(text, place, guild);
+    if (guarded.removed.length) console.warn(`[guard] removed from a reply in ${place?.label}: ${guarded.removed.join(', ')}`);
+    text = guarded.text;
     ok = 1;
   } catch (e) {
     console.error(e.stack || e);
@@ -407,11 +461,17 @@ export async function handleQuestion({ client, source, message, interaction, que
   }
 
   const latency = Date.now() - started;
+  const totals = layerTotals(layerState);
   try {
-    q(`INSERT INTO usage_log (ts, day, user_id, user_name, channel_id, question, answer, tools, model, tokens_in, tokens_out, latency_ms, ok)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    const rc = layerState?.recall?.result;
+    console.log(`[answer] ${askerName} in ${place?.label || channel.id}: ${(latency / 1000).toFixed(1)}s, route ${route?.kind || '-'} (${route?.why || ''}), ${res?.model || '-'}${res?.usedFallback ? ' (backup)' : ''}, tools=[${(res?.tools || []).join(',')}], memory ${layerState?.recall ? (rc ? `${rc.ms}ms${layerState.recallSeen ? ' used' : ' unused'}` : 'pending') : layerState?.recallSeen ? 'on demand' : 'off'}, check ${layerState?.verdict ? (layerState.verdict.ok ? 'ok' : `fixed ${layerState.verdict.issues.length}`) : 'skipped'}, $${totals.cost.toFixed(3)} [${totals.summary}]`);
+  } catch {}
+  try {
+    q(`INSERT INTO usage_log (ts, day, user_id, user_name, channel_id, question, answer, tools, model, tokens_in, tokens_out, latency_ms, ok, route, tokens_cached, cost_usd, layers)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       Date.now(), localParts().ymd, userId, askerName, channel.id, qText, text, JSON.stringify(res?.tools || []),
-      res?.model || null, res?.usage?.in || 0, res?.usage?.out || 0, latency, ok);
+      res?.model || null, res?.usage?.in || 0, res?.usage?.out || 0, latency, ok,
+      route?.kind || null, totals.cached, totals.cost, JSON.stringify({ route: route ? { kind: route.kind, why: route.why, effort: route.effort, tier: route.tier } : null, layers: layerState?.layers || [], verify: layerState?.verdict ? { ok: layerState.verdict.ok, issues: layerState.verdict.issues } : null }));
   } catch (e) { console.error(e.stack || e); }
 
   if (cfg.logChannelId) {

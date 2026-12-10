@@ -12,6 +12,7 @@ import { audienceLabel } from './place.js';
 import { ADMIN_TOOLS } from './admin.js';
 import { self_review } from './learning.js';
 import { ADMIN_PLUS_TOOLS, PUBLIC_PLUS_TOOLS } from './admin-plus.js';
+import { startRecall } from './recall.js';
 
 // ---------- semantic memory (on-box embeddings, see memory.js) ----------
 
@@ -488,6 +489,7 @@ async function fetch_url(args, ctx) {
 async function save_note(args, ctx) {
   const note = truncate(String(args.note || '').trim(), 500);
   if (!note) return 'Empty note.';
+  if (ctx.dryRun) return `[dry run] Noted for ${ctx.asker.name}: "${note}"`;
   const n = q('SELECT COUNT(*) n FROM user_notes WHERE user_id = ?').get(ctx.asker.id).n;
   if (n >= 30) q('DELETE FROM user_notes WHERE id = (SELECT id FROM user_notes WHERE user_id = ? ORDER BY created_at LIMIT 1)').run(ctx.asker.id);
   // Remember where it was said: a note from exec only comes back in places exec's readers already share.
@@ -537,7 +539,32 @@ const fn = (name, description, properties = {}, required = []) => ({
 });
 const str = (description) => ({ type: 'string', description });
 
+// Memory layer as a tool: the speculative read started with the question is reused when the ask is the same.
+const words = (t) => new Set(String(t || '').toLowerCase().match(/[a-z0-9]{3,}/g) || []);
+function sameAsk(a, b) {
+  const x = words(a), y = words(b);
+  if (!x.size || !y.size) return true;
+  let n = 0; for (const w of x) if (y.has(w)) n++;
+  return n / Math.min(x.size, y.size) >= 0.6;
+}
+export async function deep_recall(args, ctx) {
+  if (!ctx?.place) return 'Memory layer unavailable here; use search_messages.';
+  const ask = String(args.question || '').trim() || ctx.question;
+  let h = ctx.recall;
+  if (!h || !sameAsk(ask, h.question)) {
+    h = startRecall({ guild: ctx.guild, botId: ctx.client?.user?.id, place: ctx.place, question: ask, recent: ctx.recent || '', askerName: ctx.asker?.name, acct: (ctx.layers ||= []) });
+    if (!ctx.recall) ctx.recall = h;
+  }
+  const r = await h.promise;
+  ctx.recallSeen = true;
+  if (!r) return 'Memory layer unavailable right now (timeout or error). Use search_messages and read_channel instead.';
+  return `Memory layer (it read all ${r.count} messages this audience can see, not search snippets; [link] = jump link to that message, cite them):\n${r.text}`;
+}
+
 export const TOOL_SCHEMAS = [
+  fn('deep_recall', 'The memory layer: a 1M-context model that has read EVERY message in every channel and thread this audience can see, the whole server history, and returns the relevant messages quoted with jump links, the latest decision first, and what the history does not say. It takes 20-40 seconds, so first try the knowledge blocks, the archive (when loaded) and search_messages. Call it when those do not settle a question about this server\'s past (who built or said what, club decisions, plans, "what did we land on", status across channels), or when a note says a read is already running for this question. Pass a sharper question only for a different angle than the one asked.', {
+    question: str('Optional. What to look for, if different from the question asked (e.g. "what the board decided about the spring logo").'),
+  }),
   fn('search_messages', 'Keyword search over the Discord server history (all channels and threads the asker can see). Returns messages with dates, channel, author and jump links. Run several searches with different keywords and synonyms when the first misses.', {
     query: str('Keywords. Matching is OR over words with stemming, so include likely words and synonyms, e.g. "meeting saturday room time". Leave empty to list newest messages for the filters.'),
     channel: str('Optional channel or thread name (e.g. "team-chat", "announcements") or "here" for the current channel. Includes threads of a channel.'),
@@ -731,7 +758,7 @@ export const ADMIN_SCHEMAS = [
 ];
 
 export const TOOLS = {
-  search_messages, read_channel, list_channels, find_member, get_events, get_summaries,
+  deep_recall, search_messages, read_channel, list_channels, find_member, get_events, get_summaries,
   github_repos, github_read, github_search, web_search, fetch_url, read_doc, search_docs,
   post_message, create_reminder, list_reminders, cancel_reminder, save_note,
   ...ADMIN_TOOLS, ...ADMIN_PLUS_TOOLS, ...PUBLIC_PLUS_TOOLS, self_review,
@@ -739,6 +766,7 @@ export const TOOLS = {
 
 export function toolStatus(name, args) {
   switch (name) {
+    case 'deep_recall': return 'Reading the full server history...';
     case 'search_messages': return `Searching messages for "${truncate(args.query || '', 60)}"${args.channel ? ` in #${String(args.channel).replace(/^#/, '')}` : ''}...`;
     case 'read_channel': return `Reading ${args.channel === 'here' || !args.channel ? 'this channel' : `#${String(args.channel).replace(/^#/, '')}`}...`;
     case 'list_channels': return 'Checking which channels exist...';

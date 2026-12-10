@@ -1,7 +1,9 @@
 import { cfg } from './config.js';
-import { chat } from './llm-client.js';
+import { chat, layerUse } from './llm-client.js';
+import { lessonsBlock } from './learning.js';
 import { TOOL_SCHEMAS, ADMIN_SCHEMAS, TOOLS, toolStatus } from './tools.js';
 import { systemPrompt } from './prompt.js';
+import { shouldVerify, verifyDraft } from './verify.js';
 
 const MAX_RESULT = 30_000;
 // Replies that claim the bot did something. Checked against what the tools actually did.
@@ -75,6 +77,18 @@ const ADMIN_NAMES = new Set(ADMIN_SCHEMAS.map((t) => t.function.name));
 const adminOk = (ctx) => !!ctx?.isOperator && !!ctx?.place;
 const schemasFor = (mode, ctx) => [...(mode === 'public' ? TOOL_SCHEMAS.filter((t) => !PUBLIC_BLOCKED.has(t.function.name)) : TOOL_SCHEMAS), ...(adminOk(ctx) ? ADMIN_SCHEMAS : [])];
 
+// The memory layer's brief for the fact-check: already done, or (for questions answered from history) worth a
+// short wait. Anything else goes without it rather than holding the reply.
+async function recallEvidence(ctx) {
+  const h = ctx?.recall;
+  if (!h) return null;
+  if (h.result !== undefined) return h.result;
+  if (!ctx.historyQ) return null;
+  const left = Math.max(0, (cfg.recall.timeoutMs || 60000) - (Date.now() - h.startedAt));
+  return Promise.race([h.promise, new Promise((res) => setTimeout(() => res(null), Math.min(left, 45000)))]);
+}
+function safeLive(ctx) { try { return ctx?.liveFacts?.() || ''; } catch { return ''; } }
+
 export async function runAgent({ mode, question, contextText, images, ctx, onStatus, system, asker, channelName, facts, notes, briefing }) {
   const askerName = ctx?.asker?.name || asker?.name || 'someone';
   const sys = system || systemPrompt({ mode, asker: ctx?.asker || asker, channelName, facts, notes, briefing: mode === 'public' ? null : briefing });
@@ -91,12 +105,22 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
   let model = null;
   let usedFallback = false;
   let rounds = 0;
+  const route = ctx?.route || null;
   const call = async (withTools) => {
-    // Banter stays on the lighter setting; once the model is looking things up, it's a factual answer: think harder.
-    // Factual questions (who/what/when...) think harder even in #general; pure banter stays light.
-    const factual = /^\s*(who|whom|whose|which|what|when|where|how|why|is|are|does|did|can|should|could|would|explain|compare|help|find|tell|give|make|set|show)\b/i.test(question || '') || String(question || '').length > 80;
-    const effort = mode === 'mts' || tools.length || factual || ctx?.isOperator ? cfg.llm.effortMts : cfg.llm.effortPublic;
-    const r = await chat({ messages, ...(effort ? { reasoning_effort: effort } : {}), ...(withTools ? { tools: schemasFor(mode, ctx) } : {}) });
+    let effort;
+    if (route) {
+      // The router picked the effort. Banter that ends up looking something up is a factual answer: think more.
+      effort = route.effort === 'low' && tools.length ? 'medium' : route.effort;
+    } else {
+      // No router (older callers): factual questions think harder even in #general; pure banter stays light.
+      const factual = /^\s*(who|whom|whose|which|what|when|where|how|why|is|are|does|did|can|should|could|would|explain|compare|help|find|tell|give|make|set|show)\b/i.test(question || '') || String(question || '').length > 80;
+      effort = mode === 'mts' || tools.length || factual || ctx?.isOperator ? cfg.llm.effortMts : cfg.llm.effortPublic;
+    }
+    // One conversation id per place keeps its long system prompt in Bedrock's cache across questions and rounds.
+    // Banter gets a short deadline on the first model: a slow call moves to the next model instead of waiting.
+    const r = await chat({ messages, ...(effort ? { reasoning_effort: effort } : {}), ...(withTools ? { tools: schemasFor(mode, ctx) } : {}) },
+      { tier: route?.tier || 'main', convId: ctx?.convId, timeoutMs: route?.kind === 'banter' ? cfg.route.banterTimeoutMs : undefined });
+    if (ctx) (ctx.layers ||= []).push(layerUse(r.usedFallback ? 'main-backup' : 'main', r, r.ms));
     usage.in += r.usage?.prompt_tokens || 0;
     usage.cached = (usage.cached || 0) + (r.usage?.prompt_tokens_details?.cached_tokens || r.usage?.cache_read_input_tokens || 0);
     usage.out += r.usage?.completion_tokens || 0;
@@ -106,11 +130,13 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
   };
   const finish = (t) => ({ text: t || "I couldn't put an answer together. Try asking again.", model, usedFallback, usage, tools, rounds, trace });
 
-  let max = Math.max(1, mode === 'mts' ? cfg.maxRoundsMts : cfg.maxRounds);
+  // Banter gets a few rounds at most (a quick lookup, then the line); everything else keeps the full budget.
+  let max = Math.max(1, route?.kind === 'banter' ? route.rounds : mode === 'mts' ? cfg.maxRoundsMts : cfg.maxRounds);
   let sourcesRetry = false;
   let claimRetry = false;
   let yesRetry = false;
   let cantRetry = false;
+  let verified = false;
   const done = { post: 0, remind: 0, cancel: 0, note: 0, admin: 0 };
   const acted = new Map(); // identical action calls in one answer run once
   const trace = [];
@@ -175,10 +201,42 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
         max = round + 4;
         continue;
       }
+      // Fact-check layer: the draft against this answer's tool results, live server state, the memory layer and
+      // the chat. One rewrite if it finds something unsupported; never blocks the reply if the check fails.
+      if (out && !verified && ctx && !ctx.noVerify && shouldVerify(out, { trace, operator: adminOk(ctx), history: !!ctx.historyQ, question, claimsOnly: route ? !route.verify : false })) {
+        verified = true;
+        const evidence = await recallEvidence(ctx);
+        let lessons = '';
+        try { lessons = lessonsBlock(ctx.place); } catch {}
+        const audience = !ctx.place ? '' : ctx.place.public ? 'everyone in the server' : ctx.place.kind === 'mts' ? 'the MTS team' : `a private group of ${ctx.place.readerCount || 'a few'} people`;
+        const v = await verifyDraft({ question, draft: out, askerName, placeLabel: ctx.place?.label, trace, live: safeLive(ctx), evidence: evidence?.text || '', recent: ctx.recent || '', lessons, audience, system: sys, convId: ctx.convId });
+        ctx.verdict = v;
+        if (v?.usage) (ctx.layers ||= []).push(layerUse('verify', v, v.ms));
+        if (v && !v.ok) {
+          messages.push({ role: 'assistant', content: m.content || out });
+          const unseen = evidence?.text && !ctx.recallSeen ? `\n\nWhat the memory layer found in the full history (you hadn't looked):\n${evidence.text}` : '';
+          if (unseen) ctx.recallSeen = true;
+          messages.push({ role: 'user', content: `A fact-checker read your draft next to part of the evidence (it sees less than you do: long lists get cut and it can miss what you read) and flagged:\n${v.issues.map((i) => `- ${i}`).join('\n')}${unseen}\n\nCheck each flag against your own evidence. Fix only the flags that hold up: correct the claim, drop it, or check it with a tool (live state beats memory). If your evidence supports a claim, keep it as it was. Never say a change happened unless a tool result in this answer shows it. Keep your voice and about the same length, and return only the reply.` });
+          max = Math.max(max, round + 3);
+          continue;
+        }
+      }
       return finish(out);
     }
     if (last) return finish(cleanText(m.content)); // model ignored the no-tools turn
     messages.push({ role: 'assistant', content: m.content ?? null, tool_calls: m.tool_calls });
+    // Lookups in one round run at the same time (search + recall + web used to queue up); anything that acts
+    // still runs one by one, in order.
+    const readOnly = calls.every((tc) => !ACTION_KIND[tc.function?.name] && tc.function?.name !== 'save_note');
+    const pre = readOnly && calls.length > 1 ? new Map(await Promise.all(calls.map(async (tc) => {
+      try {
+        const a = tc.function?.arguments ? JSON.parse(tc.function.arguments) : {};
+        const nm = tc.function?.name;
+        if (!TOOLS[nm] || (mode === 'public' && PUBLIC_BLOCKED.has(nm)) || (ADMIN_NAMES.has(nm) && !adminOk(ctx))) return [tc.id, null];
+        try { onStatus?.(toolStatus(nm, a)); } catch {}
+        return [tc.id, { ok: true, value: await TOOLS[nm](a, ctx) }];
+      } catch (e) { return [tc.id, { ok: false, error: e }]; }
+    }))) : null;
     for (const tc of calls) {
       const name = tc.function?.name;
       let result;
@@ -189,7 +247,9 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
         if (ADMIN_NAMES.has(name) && !adminOk(ctx)) throw new Error('Admin tools are only for operators');
         tools.push(name);
         const key = ACTION_KIND[name] ? `${name}:${JSON.stringify(args)}` : null;
-        if (key && acted.has(key)) result = `Already done earlier in this answer, not repeated: ${acted.get(key)}`;
+        const got = pre?.get(tc.id);
+        if (got) { if (!got.ok) throw got.error; result = got.value; }
+        else if (key && acted.has(key)) result = `Already done earlier in this answer, not repeated: ${acted.get(key)}`;
         else {
           try { onStatus?.(toolStatus(name, args)); } catch {}
           const before = ctx?.actions?.length || 0;
@@ -206,7 +266,7 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
       const changed = ACTION_KIND[name] !== 'admin' || !ctx?.__noChange;
       if (ctx) ctx.__noChange = false;
       if (ACTION_KIND[name] && changed && !ACTION_FAILED.test(result)) { done[ACTION_KIND[name]]++; if (ALSO_POST.has(name)) done.post++; }
-      trace.push({ name, args, result: result.slice(0, 400) });
+      trace.push({ name, args, result: result.slice(0, 400), full: result.slice(0, 6000), kind: ACTION_KIND[name] || 'read' });
       if (ctx?.corpus) ctx.corpus.push(result);
       if (result.length > MAX_RESULT) result = result.slice(0, MAX_RESULT) + '\n[truncated]';
       messages.push({ role: 'tool', tool_call_id: tc.id, content: result });

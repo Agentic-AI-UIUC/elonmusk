@@ -1,0 +1,126 @@
+import { cfg } from './config.js';
+
+// Router: the first layer. It reads each ask and picks the path, so banter stays fast and hard asks get the heavy
+// path. Pure rules, no model call (a classifier call would cost a second or two on every message, banter
+// included). Every answer logs its route, so misroutes show up in usage_log and the eval.
+//
+//   kind       what it is                                      path
+//   banter     reactions, jokes, jabs, "are you real"           slim prompt, no memory read, no fact-check
+//   lookup     short who/what/when about people, roles, events  full prompt, memory on demand only
+//   recall     what was said, decided, built or planned          search first, memory layer on demand
+//   research   catch-ups and cross-channel digging              memory layer on demand + more rounds
+//   admin      server changes by an operator                    command model, admin tools, claim checks
+//   task       reminders, posts, multi-step asks                command model, tools, claim checks
+//   web        current events, prices, "latest", links          web tools, sources required
+//   code       code, math, explanations of general concepts     high effort, slim prompt
+//   image      a picture is attached                            vision model, plus memory if it's about the server
+//   general    everything else                                  the standard path
+// In MTS and exec places every knowledge answer also gets the fact-check; commands check only what they claim.
+//
+// tier picks the model for the main loop: 'main' (the command model) or 'bulk' (the 1M-context model). The
+// defaults come from the Dec 10 eval; ROUTE_TIERS in the environment overrides them ("banter:bulk,code:main").
+
+const KINDS = ['banter', 'lookup', 'recall', 'research', 'admin', 'task', 'web', 'code', 'image', 'general'];
+
+// recall: 'pre' starts the full-history read the moment the ask arrives (it runs while the main model thinks),
+// 'tool' leaves it to the main model (deep_recall starts a read when called), false means banter-only.
+const BASE = {
+  banter: { effort: 'high', recall: false, verify: false, slim: true, rounds: 3 },
+  lookup: { effort: 'high', recall: 'tool', verify: false, slim: false, rounds: 5 },
+  recall: { effort: 'high', recall: 'tool', verify: false, slim: false, rounds: 6 },
+  research: { effort: 'high', recall: 'tool', verify: false, slim: false, rounds: 9 },
+  // Commands skip the internal archive (live state comes from tools) and check only what they claim to have done.
+  admin: { effort: 'medium', recall: 'tool', verify: false, slim: false, archive: false, rounds: 8 },
+  task: { effort: 'medium', recall: 'tool', verify: false, slim: false, archive: false, rounds: 6 },
+  web: { effort: 'medium', recall: 'tool', verify: false, slim: true, rounds: 7 },
+  code: { effort: 'high', recall: 'tool', verify: false, slim: true, rounds: 4 },
+  image: { effort: 'medium', recall: 'tool', verify: false, slim: true, rounds: 4 },
+  general: { effort: 'high', recall: 'tool', verify: false, slim: false, rounds: 6 },
+};
+
+// Dec 10 eval (64 asks, blind-judged): Grok 4.6 at high effort took 5-26 s per call and cost 3-5x more than 4.3 on
+// knowledge questions without better answers; at low effort its banter was faster (2-4 s) but wordier and judged
+// less like him; on the commands (admin, reminders, posts) 4.3 scored 6.8/8 to 4.6's 6.6 at a 11.5 s median to
+// 20.2 s. So 4.3, whose 1M window also holds the history, writes every answer, and 4.6 reads images (its vision
+// was tested on Bedrock) and is the first backup for everything else.
+export const DEFAULT_TIERS = { banter: 'bulk', lookup: 'bulk', recall: 'bulk', research: 'bulk', admin: 'bulk', task: 'bulk', web: 'bulk', code: 'bulk', image: 'main', general: 'bulk' };
+
+export function tierFor(kind, env = process.env.ROUTE_TIERS) {
+  const over = Object.fromEntries(String(env || '').split(',').map((p) => p.split(':').map((s) => s.trim())).filter(([k, v]) => KINDS.includes(k) && (v === 'main' || v === 'bulk')));
+  return over[kind] || DEFAULT_TIERS[kind] || 'main';
+}
+
+// Words that point at this server, its people or its past.
+const SERVERISH = /\b(?:we|we're|our|ours|us|club|server|discord|channel|thread|chat|here|board|exec|mts|fdes?|vps?|president|officers?|members?|team|teammates?|project|build night|hackathon|meeting|standup|demo day|info night|sponsor|client|decid\w*|decision|agreed?|plan(?:ned)?|announc\w*|posted|said|says|mention\w*|told|asked|remember|recap|earlier|yesterday|last (?:week|night|time|meeting|semester)|this week|tonight|status|update|shipped|built|working on|owns?|in charge|who(?:'s| is| was) (?:the|our|in)|who (?:built|made|said|posted|won|runs|leads)|anyone|someone|everyone|people|guy|girl|dude)\b/i;
+// Vague references that need the conversation and the history to resolve ("the guy", "that thing from yesterday").
+const VAGUE = /\b(?:the guy|that guy|this guy|the girl|that girl|that thing|this thing|the thing|that one|this one|the one (?:who|that|from)|what (?:he|she|they) said|from (?:yesterday|earlier|last (?:week|night))|you said|you mentioned|like (?:last time|before))\b/i;
+// What was said, decided or done in chat: these start the full-history read at once. Simple lookups ("who is the
+// president", "when is the next event") are in the prompt's knowledge blocks, so they only read on demand.
+const HISTORY = /\b(?:(?:shared|posted|linked|dropped) (?:in|here|on)\b|what did (?:we|they|he|she|you|people|the board|everyone)|where did|did (?:we|they|anyone|someone|he|she)|who (?:built|made|said|posted|won|asked|proposed|suggested|decided|ran|organized)|land(?:ed)? on|decid\w*|agree\w*|last (?:week|time|night|meeting|semester|month)|remember (?:when|what|who)|history|recap|summar\w*|catch me up|what happened|what'?s (?:new|going on|the status|the plan|the update)|status of|update on|still (?:on|happening|planned|a thing)|follow(?:ed)? up|so far|earlier today|yesterday|this week)\b/i;
+const QUESTION = /\?\s*$|^\s*(?:who|whom|whose|which|what|when|where|how|why|is|are|was|were|does|do|did|can|could|should|would|will|has|have|tell|give|show|list|find|explain|summari[sz]e|compare)\b/i;
+
+const RESEARCH = /\b(?:catch (?:me )?up|recap|summari[sz]e|summary|digest|tl;?dr|what(?:'s| is| has) (?:been )?(?:going on|happening|new)|what happened|what did i miss|across (?:all|every|the) (?:channels?|threads?)|every (?:channel|thread)|all (?:the )?(?:channels?|threads?)|everything (?:about|on|we)|timeline of|history of|deep dive|full picture|status of (?:every|all|each)|who (?:all|has been) (?:work|contribut))/i;
+
+const TASK = /\b(?:remind(?:er)?s?|schedul\w*|nag|every (?:day|morning|night|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d+ ?(?:h|hours?|min|minutes?))|daily|weekly|recurring|cancel (?:the |that |my )?(?:reminder|nag)|(?<!\b(?:did|they|he|she|who|we|i|you|u|people|someone)\s)(?:post|send) (?:this|that|it|a message|in|to)|ping (?:@?\w+ )?(?:in|at|every|tomorrow|tonight)|(?:remember|note) that (?:i|my)|save (?:a )?note)\b/i;
+
+const WEB = /https?:\/\/(?!(?:ptb\.|canary\.)?discord(?:app)?\.com)|\b(?:latest|news|today'?s|this morning|right now|currently|current (?:price|version|ceo|state)|stock|share price|price of|market cap|score|standings|weather|released?|launch(?:ed|es)?|announced?|just dropped|new model|benchmark|leaderboard|trending|search (?:the )?(?:web|internet)|google it|look (?:it )?up|on (?:x|twitter|hacker news|arxiv|reddit)|paper on|papers on|arxiv)\b/i;
+const EXTERNAL = /\b(?:openai|anthropic|claude|gpt|chatgpt|gemini|grok|xai|x\.ai|meta|llama|deepseek|mistral|nvidia|tesla|spacex|starship|neuralink|apple|google|microsoft|amazon|aws|bedrock|elevenlabs|replit|lovable|cursor|uiuc|illinois|nasa|bitcoin|crypto|ai|model|llm)\b/i;
+
+const CODE = /```|\b(?:write|implement|code|debug|fix|refactor|optimi[sz]e|translate|convert|regex|sql|python|javascript|typescript|java|c\+\+|rust|golang|react|node|function|class|algorithm|leetcode|big[- ]?o|complexity|compile|stack ?trace|traceback|exception|segfault|error:|derive|integral|derivative|proof|prove|solve|equation|matrix|probability|calculate|compute|evalu?l?ate|simplify|sigma|summation|binomial|choose|inclusion[- ]exclusion|combinatorics?|series|limit of|explain (?:how|what|why)|how does (?:a |an |the )?\w+ work|what is (?:a |an )?(?!our|the club|this)\w+)\b|\(-?1\)\s*\^|\b\d+\s*[+*/^]\s*\d+/i;
+
+// Banter: reactions, jokes, jabs, vibes. Short, no real question, or a question at the persona itself.
+const REACTION = /^\s*(?:lol|lmao|lmfao|rofl|haha\w*|ok(?:ay)?|k|kk|nice|cool|wow|bruh|bro|damn|dang|based|cringe|real|true|facts|fr|w|l|gg|ggs|let'?s go+|we(?:'?re| are) so back|it(?:'?s| is) (?:so )?over|ratio|bet|yes|no|nah|yep|yup|thanks|thank you|ty|gm|gn|hi|hey|hello|yo|sup|🤣+|😂+|💯|🔥+|🫡|👍|🙏|❤️?|!+|\?+)\W*$/i;
+// Asks for money, jobs, rides and favors: a one-line deflection in character, never a real promise.
+const FAVOR = /\b(?:give|send|gimme|lend|pay|fund|invest|hire|get)\b[^?\n]{0,40}\b(?:me|us|my)\b[^?\n]{0,40}\b(?:money|dollars?|cash|\$\s?\d|internships?|jobs?|offer|referral|checks?|angel|funding|investment|tesla|cybertruck|rocket|ride|tickets?|shares?|stock|starlink|seed)\b|\b(?:u|you) (?:give|do|write|send) (?:angel )?checks?\b|\bangel checks?\b/i;
+const LOOKUP = /^\s*(?:who(?:'s| is| are| was|'re)|what(?:'s| is| are)|when(?:'s| is| are)|where(?:'s| is| are)|how many|is there|are there|do we have|does the club)\b/i;
+const PERSONA = /\b(?:(?:are|r) (?:you|u) (?:a |an )?(?:bot|ai|real|human|robot|grok|chatgpt|claude|gpt|llm|sentient|alive|conscious|elon)|who (?:are|r) (?:you|u)|what (?:are|r) (?:you|u)|(?:what|which) (?:\w+ )?(?:model|llm|ai)\b[^?\n]{0,20}\b(?:are|r|do) (?:you|u)|what (?:do|does) (?:you|u) run on|which model|(?:you'?re|ur|you are|u r) (?:a |an )?(?:bot|ai|fake|npc|real)|who (?:made|built|created) (?:you|u)|your (?:creator|maker|model|prompt))\b/i;
+const JAB = /\b(?:roast|rate (?:me|my|this)|thoughts on|hot take|would you rather|(?:tell|say) (?:me |us )?(?:a |another )?joke|joke|pun|motivat\w*|pep talk|favou?rite|wyd|what'?s up|how are you|how'?s it going|how you doing|you good|ur|you'?re (?:slow|dumb|stupid|cringe|funny|goated|the goat|washed)|cope|skill issue|mars|rocket|starship|tesla|doge|meme)\b/i;
+const SMALLTALK = /^\s*(?:(?:yo |hey |hi )?(?:elon[, ]*)?(?:how(?:'?s| is) it going|how are you|how(?:'?re| are) you doing|what'?s up|wyd|what are you (?:up to|doing)|you (?:up|awake|alive|there)|gm|gn|good (?:morning|night))[\s?!.]*)$/i;
+
+export function routeAsk(question, { images = 0, operator = false, adminAsk = false, pendingAdmin = false, place = null, recent = '' } = {}) {
+  const t = String(question || '').trim();
+  const internal = !!place && !place.public;
+  const why = [];
+  let kind;
+  const yesNo = /^\s*(?:y|ye|yes|yep|yeah|yup|sure|ok(?:ay)?|do it|go ahead|go for it|send it|confirm(?:ed)?|approved?|no|nope|nah|cancel|stop|don'?t)\b[\s.!]*$/i.test(t);
+  if (!t || /^\(They pinged you with no message/.test(t)) { kind = 'banter'; why.push('empty ping'); }
+  else if (operator && (adminAsk || (pendingAdmin && yesNo))) { kind = 'admin'; why.push(adminAsk ? 'admin ask' : 'yes/no to a parked action'); }
+  else if (images > 0) { kind = 'image'; why.push(`${images} image(s)`); }
+  else if (TASK.test(t)) { kind = 'task'; why.push('action words'); }
+  else if (RESEARCH.test(t)) { kind = 'research'; why.push('catch-up or cross-channel'); }
+  else if (PERSONA.test(t)) { kind = 'banter'; why.push('about me'); }
+  else if (FAVOR.test(t)) { kind = 'banter'; why.push('asks for a favor'); }
+  else if (REACTION.test(t) || SMALLTALK.test(t)) { kind = 'banter'; why.push('reaction or small talk'); }
+  else if (WEB.test(t) && (EXTERNAL.test(t) || /https?:\/\//.test(t) || !SERVERISH.test(t))) { kind = 'web'; why.push('current or outside facts'); }
+  else if (JAB.test(t) && t.length <= 120 && !HISTORY.test(t) && !VAGUE.test(t)) { kind = 'banter'; why.push('jab or vibe'); }
+  else if (/^\s*who(?:'s| is| was)\s+(?!(?:that|this|he|she|they|him|her|it|the|a|an|our|your|ur|u|you|we|us|them|those|these|there|here)\b)@?[\w.-]+(?:\s+[\w.-]+)?\s*\??\s*$/i.test(t)) { kind = 'lookup'; why.push('who is someone'); }
+  else if (!VAGUE.test(t) && !HISTORY.test(t) && LOOKUP.test(t) && t.length <= 100 && SERVERISH.test(t)) { kind = 'lookup'; why.push('simple lookup'); }
+  else if (VAGUE.test(t) || SERVERISH.test(t)) { kind = 'recall'; why.push(VAGUE.test(t) ? 'vague reference' : 'about the server'); }
+  else if (CODE.test(t)) { kind = 'code'; why.push('code, math or a concept'); }
+  else if (!QUESTION.test(t) && t.length <= 80) { kind = 'banter'; why.push('short, no question'); }
+  else { kind = 'general'; why.push('default'); }
+
+  const r = { kind, ...BASE[kind], tier: tierFor(kind), why: why.join(', ') };
+  // A short follow-up that only points ("who is that?", "what did he say", "when is it") needs the chat and the
+  // history to resolve, like one that echoes a vague reference from the recent chat.
+  const pointer = t.length <= 60 && /\b(?:that|this|he|she|they|him|her|them|it|those|these)\b/i.test(t) && String(recent || '').trim().length > 0;
+  const echoes = t.length <= 60 && /\b(?:who|what|which|when|where)\b/i.test(t) && VAGUE.test(String(recent || '').slice(-400));
+  if ((kind === 'banter' || kind === 'general') && QUESTION.test(t) && !PERSONA.test(t) && !FAVOR.test(t) && (pointer || echoes)) {
+    Object.assign(r, BASE.recall, { kind: 'recall', tier: tierFor('recall') });
+    r.why += ', follow-up on a vague reference';
+  }
+  // The full-history read takes 20-40 s even from cache (decoding over ~500K tokens; the Dec 10 eval put recall at
+  // a 30 s median when every history question waited on it), so it runs on demand: history questions answer from
+  // the knowledge blocks, the archive and search first, and call deep_recall when those don't settle it. Tagged
+  // here so the log shows which asks were about the past.
+  if (r.kind !== 'research' && (HISTORY.test(t) || VAGUE.test(t))) r.why += ', history';
+  // In MTS and exec, accuracy beats speed: every knowledge answer gets the fact-check.
+  if (internal && ['lookup', 'recall', 'research', 'general'].includes(r.kind)) { r.verify = true; r.why += ', internal'; }
+  // Internal channels: people ask about the team in shorthand, so server words keep the full prompt.
+  if (internal && r.slim && r.kind !== 'banter' && r.kind !== 'code' && SERVERISH.test(t)) { r.slim = false; r.verify = true; r.why += ', internal + server words'; }
+  // An image that's about the server (a screenshot of a thread, "who is this") gets the full prompt and the check.
+  if (r.kind === 'image' && (VAGUE.test(t) || SERVERISH.test(t))) { r.slim = false; r.verify = true; }
+  if (!cfg.recall?.enabled) r.recall = false;
+  if (!cfg.verify?.enabled) r.verify = false;
+  return r;
+}
