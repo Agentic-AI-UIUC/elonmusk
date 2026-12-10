@@ -2,7 +2,7 @@ import './_setup.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { holdsUp, shouldVerify } = await import('../src/verify.js');
+const { holdsUp, shouldVerify, dryRunNote } = await import('../src/verify.js');
 
 test('fact-check flags stand only for contradictions, unbacked actions, leaks and bot claims', () => {
   const drop = [
@@ -32,4 +32,10 @@ test('banter and code skip the check unless they claim an action', () => {
   assert.equal(shouldVerify('```py\nprint(1)\n```', { claimsOnly: true }), false);
   assert.equal(shouldVerify('Done. Reminder set for 9 AM', { claimsOnly: true, trace: [{ kind: 'action', name: 'create_reminder' }] }), true);
   assert.equal(shouldVerify('Applications open January 18, 2027. FDE spots TBD.', { history: true }), true);
+});
+
+test("the fact-check knows a dry run's simulated admin results count as done", () => {
+  assert.match(dryRunNote([{ name: 'confirm_admin_action', result: '[dry run] Deleted #old-projects.' }]), /simulated successes/);
+  assert.equal(dryRunNote([{ name: 'confirm_admin_action', result: 'Deleted #old-projects (admin action #4).' }]), '', 'live results get no note');
+  assert.equal(dryRunNote([]), '');
 });

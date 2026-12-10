@@ -31,7 +31,10 @@ export const CLAIMS = [
 const DONE_VERB = /\b(deleted|removed|archived|locked|unlocked|renamed|banned|kicked|moved|created|cloned|made private)\b/i;
 const NOT_DONE = /\b(will|would|once|after|waiting|wait|needs?|not|can'?t|couldn'?t|didn'?t|won'?t|if|before|should|want|ask|which|until|pending)\b/i;
 export function unbackedTargets(out, trace) {
-  const okText = trace.filter((t) => ACTION_KIND[t.name] === 'admin' && !ACTION_FAILED.test(t.result)).map((t) => t.result.toLowerCase()).join('\n');
+  // Only the lines that report a change count: "Deleted #a\nNot done: delete #b ...: missing a permission" backs #a,
+  // not #b (confirming two deletes at once returns one line per item).
+  const okText = trace.filter((t) => ACTION_KIND[t.name] === 'admin' && !ACTION_FAILED.test(t.result))
+    .flatMap((t) => String(t.full ?? t.result).split('\n').filter((l) => !ACTION_FAILED.test(l.trim()))).join('\n').toLowerCase();
   const missing = new Set();
   for (const sentence of String(out || '').split(/(?<=[.!?\n])\s+/)) {
     const v = sentence.match(DONE_VERB);
@@ -56,6 +59,16 @@ export const ASKS_YES = /\b(?:yes\?|(?:say|reply|type|send)(?: with)? (?:yes|con
 export const SAYS_CANT = /\b(?:can'?t|cannot|can not|unable to|not able to|no way (?:to|for me)|don'?t have (?:the )?(?:perms?|permissions?|access|tools?)|not allowed to|isn'?t possible)\b/i;
 
 const ANSWER_NOW = 'No more searches. Answer now using only what you found, and say what is unconfirmed.';
+
+// The nudge when a reply claims something no tool did. An admin change that a tool refused (a missing permission,
+// nothing waiting for a yes) is reported as its tool said, with the reason, not retried as a post.
+export function claimCheck(kind, phrase, trace = []) {
+  if (kind === 'admin') {
+    const refused = trace.filter((t) => ACTION_KIND[t.name] === 'admin' && ACTION_FAILED.test(t.result)).map((t) => `- ${t.name}: ${t.result.split('\n')[0].slice(0, 200)}`);
+    return `Check before sending: your reply says a server change happened ("${phrase}"), but no admin tool result in this answer shows a change.${refused.length ? `\nWhat the tools said:\n${refused.join('\n')}\nReport that plainly for each item, with the reason (for a missing permission, say which one and what fixes it), and don't call it done.` : ' If the asker asked for it and you haven\'t called the tool yet, call it now and report exactly what it returns. Otherwise say plainly that it hasn\'t happened.'} If the phrase only describes something a person did, return the reply unchanged.`;
+  }
+  return `Check before sending: your reply says an action happened ("${phrase}"), but no action tool succeeded in this answer. If the asker asked for it, call the right tool now (post_message, create_reminder, cancel_reminder) and then report what it returned. If they didn't ask, or the tool can't do it, rewrite the reply without claiming it and say plainly what you can't do. If the phrase only describes something a person did, return the reply unchanged.`;
+}
 
 export function cleanText(t) {
   // No em dashes in replies (reads as AI). "nah—just" -> "nah, just".
@@ -153,12 +166,12 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
         out = cleanText((await call(false)).content);
       }
       // Never report an action no tool performed (the exec channel got "Test sent" for messages that never went out).
-      let claim = null;
-      if (out && !claimRetry) for (const [kind, re] of CLAIMS) { const hit = !done[kind] && out.match(re); if (hit) { claim = hit; break; } }
+      let claim = null, claimKind = null;
+      if (out && !claimRetry) for (const [kind, re] of CLAIMS) { const hit = !done[kind] && out.match(re); if (hit) { claim = hit; claimKind = kind; break; } }
       if (claim) {
         claimRetry = true;
         messages.push({ role: 'assistant', content: m.content || out });
-        messages.push({ role: 'user', content: `Check before sending: your reply says an action happened ("${claim[0].trim()}"), but no action tool succeeded in this answer. If the asker asked for it, call the right tool now (post_message, create_reminder, cancel_reminder) and then report what it returned. If they didn't ask, or the tool can't do it, rewrite the reply without claiming it and say plainly what you can't do. If the phrase only describes something a person did, return the reply unchanged.` });
+        messages.push({ role: 'user', content: claimCheck(claimKind, claim[0].trim(), trace) });
         max = Math.max(max, round + 3);
         continue;
       }

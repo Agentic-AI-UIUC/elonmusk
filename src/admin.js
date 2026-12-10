@@ -952,6 +952,9 @@ export const GO_AHEAD = /^\s*(?:yes|yep|yeah|yup|ya|ye|y|sure|ok(?:ay)?|confirm(
 const SAYS_YES = /\b(yes|yep|yeah|yup|ya|ye|y|sure|ok|okay|k|confirm(ed)?|do it|go ahead|go for it|send it|approved?|proceed|delete (it|them|both|all)|both|all of them|lgtm)\b/i;
 const SAYS_NO = /\b(no|nope|nah|cancel|stop|don'?t|do not|nvm|never ?mind|hold (on|off)|wait|abort)\b/i;
 
+// A runner result that changed nothing.
+const RUN_FAILED = /^(?:Not |Could not|No |Nothing|Tool error|NEEDS CONFIRMATION)/;
+
 export async function confirm_admin_action(args, ctx) {
   const want = ctx.dryRun ? 'dry-pending' : 'pending';
   // A waiting action runs only on someone actually saying yes now. The model once confirmed an older
@@ -974,7 +977,7 @@ export async function confirm_admin_action(args, ctx) {
     for (const p of list) q("UPDATE admin_pending SET status = 'cancelled' WHERE code = ?").run(p.code);
     return `Cancelled, nothing changed: ${list.map((p) => p.summary).join('; ')}.`;
   }
-  const out = [];
+  const ok = [], out = [];
   for (const p of list) {
     if (!fresh(p)) { out.push(`Not done: ${p.summary}. It was asked for in this same message; it needs a yes in a later one.`); continue; }
     if (p.channel_id && p.channel_id !== ctx.channelId) { out.push(`Not done: ${p.summary}. That was asked for in another channel; say yes there.`); continue; }
@@ -983,10 +986,18 @@ export async function confirm_admin_action(args, ctx) {
     const run = RUNNERS[p.tool];
     if (!run) { out.push(`Not done: unknown pending tool ${p.tool}.`); continue; }
     const by = p.operator_id === ctx.asker.id ? '' : ` (asked by ${ctx.guild?.members?.cache?.get(p.operator_id)?.displayName || 'another operator'}, confirmed by ${ctx.asker.name})`;
-    const r = await run(JSON.parse(p.args), { ...ctx, confirmed: true, adminCount: 0 });
-    out.push(`${r}${by}`);
+    // Each item answers for itself. A missing permission on the second of two deletes used to throw past the
+    // first one's result, and "Not done: missing a permission" didn't say which item it was about.
+    let r;
+    try { r = String(await wrap(run)(JSON.parse(p.args), { ...ctx, confirmed: true, adminCount: 0 }) ?? ''); } catch (e) { r = `Not done: ${e?.message || e}`; }
+    if (RUN_FAILED.test(r)) {
+      q("UPDATE admin_pending SET status = 'failed' WHERE code = ?").run(p.code);
+      out.push(`Not done: ${p.summary}: ${r.replace(/^Not done:\s*/i, '')}${by}`);
+    } else ok.push(`${r}${by}`);
   }
-  return out.join('\n');
+  // What happened first, then what didn't. The answer's claim check reads a result that opens with "Not done" as
+  // nothing done, so a success after a failure would otherwise go unreported.
+  return [...ok, ...out].join('\n');
 }
 Object.assign(RUNNERS, { manage_channel, manage_thread, manage_role, moderate, auto_roles });
 

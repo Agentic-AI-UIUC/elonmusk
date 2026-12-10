@@ -69,6 +69,12 @@ function parse(raw) {
   } catch { return null; }
 }
 
+// Dry runs (scripts/ask.js, the eval) simulate admin tools, so live state never shows the change. Without this the
+// check flagged "Deleted #x" after "[dry run] Deleted #x" and the reply became "dry run only, still listed".
+export const dryRunNote = (trace = []) => trace.some((t) => /^\[dry run\]/.test(String(t.full || t.result || '')))
+  ? 'This answer is a dry run: tool results that start with [dry run] are simulated successes. Live state will not show them, and a draft that reports them as done is correct.'
+  : '';
+
 // Returns { ok, issues, ms } or null when the check couldn't run (it never blocks a reply).
 // system: the writer's own system prompt (people, roles, club structure, events, docs, the archive). The check
 // reads the same knowledge the draft was written from, and sending it as the same prefix under the same
@@ -80,6 +86,7 @@ export async function verifyDraft({ question, draft, askerName, placeLabel, trac
     `DRAFT REPLY:\n${draft}`,
     'EVIDENCE',
     `Tool calls made while writing this answer:\n${tools || '(none)'}`,
+    dryRunNote(trace),
     live ? `Live server state, read from Discord just now (partial):\n${truncate(live, 30000)}` : '',
     evidence ? `Memory layer (it read the full message history this audience can see):\n${truncate(evidence, 9000)}` : '',
     recent ? `Recent chat in this channel (oldest first; messages from "Elon Musk" are the bot's own earlier replies and are NOT evidence):\n${truncate(recent, 9000)}` : '',
