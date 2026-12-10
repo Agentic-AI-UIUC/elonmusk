@@ -6,7 +6,8 @@ import { localParts, localMidnight, truncate } from './util.js';
 import { everyoneCanRead } from './place.js';
 
 // The bot's Discord status ("note"):
-//   - normally: Elon's latest real X post that is 2+ words, his own words (not a repost), and club-appropriate
+//   - normally: Elon's most recent real X post with at least 10 characters (spaces count), his own words (not a repost),
+//     and club-appropriate
 //   - from 24 h before a public club event until it starts: a fun line about that event; posts resume at start time
 // Posts come from Polymarket's XTracker (public, keyless, imports within ~5 min); each candidate is checked against
 // X's embed endpoint for the real author, so reposts of other people never show up.
@@ -20,6 +21,11 @@ db.exec(`CREATE TABLE IF NOT EXISTS announced_events (
 db.exec(`CREATE TABLE IF NOT EXISTS announce_parsed (message_id TEXT PRIMARY KEY, hash TEXT, parsed_at INTEGER, result TEXT)`);
 // v2: the first parser ran with a token budget too small for Grok and recorded empty results; read them again.
 if (getSetting('announce_parse_v') !== '2') { db.exec('DELETE FROM announce_parsed; DELETE FROM announced_events;'); setSetting('announce_parse_v', '2'); }
+// v2 length rule (10+ characters instead of 2+ words): posts skipped for length or by the Ashlee Vance false positive get checked again.
+if (getSetting('x_rule_v') !== '2') {
+  db.exec("DELETE FROM x_posts WHERE verdict = 'skip' AND ((why LIKE '% word(s)' OR why = 'under 2 words') OR (why = 'off-limits topic' AND lower(text) LIKE '%ashlee vance%'))");
+  setSetting('x_rule_v', '2');
+}
 
 const HANDLE = 'elonmusk';
 const XTRACKER = `https://xtracker.polymarket.com/api/users/${HANDLE}/posts?platform=X`;
@@ -29,6 +35,7 @@ const TICK_MS = 60_000;
 const EVENT_LEAD_MS = 24 * 3600_000;
 const MAX_STATUS = 128; // Discord's custom status limit
 const DEFAULT_STATUS = '@ me in #general';
+export const MIN_CHARS = 10; // shortest post that can become the status, counted on the text as shown, spaces included
 
 // ---------- text helpers ----------
 
@@ -42,9 +49,13 @@ export function cleanPost(raw) {
     .trim();
 }
 export const wordCount = (s) => (String(s).match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) || []).length;
+// Characters as a person counts them: an emoji or accented letter is one, spaces count.
+const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
+export const charCount = (s) => [...graphemes.segment(String(s))].length;
+export const longEnough = (s) => charCount(s) >= MIN_CHARS;
 
 // Obvious no-go topics for a student club's bot status (the LLM check below catches the subtler ones).
-const HARD_SKIP = /\b(trump|biden|harris|obama|vance|newsom|democrat\w*|republican\w*|gop|maga|liberal\w*|leftist\w*|left-wing|right-wing|conservative\w*|election\w*|vot(e|es|ed|ing|ers?)|ballot\w*|congress\w*|senat\w*|governor|president\w*|white house|doge|immigra\w*|illegals?|border|deport\w*|racis\w*|racial\w*|supremac\w*|dei|woke|blm|antifa|nazi\w*|fascis\w*|communis\w*|socialis\w*|marxis\w*|israel\w*|gaza|palestin\w*|hamas|ukrain\w*|russia\w*|putin|iran\w*|war|wars|genocide|murder\w*|kill\w*|shot|shoot\w*|stab\w*|rape\w*|crime\w*|criminal\w*|police|cops?|prison\w*|jail\w*|terror\w*|abortion\w*|gender|trans|transgender|pronouns?|islam\w*|muslim\w*|christian\w*|jew\w*|legacy media|mainstream media|propaganda|soros|epstein|lawfare|judge|court|tariff\w*|government|federal|fbi|cia|usaid|nigga\w*|fuck\w*|shit\w*|bitch\w*|retard\w*|porn\w*|sex\w*)\b/i;
+const HARD_SKIP = /\b(trump|biden|harris|obama|(?<!ashlee )vance|newsom|democrat\w*|republican\w*|gop|maga|liberal\w*|leftist\w*|left-wing|right-wing|conservative\w*|election\w*|vot(e|es|ed|ing|ers?)|ballot\w*|congress\w*|senat\w*|governor|president\w*|white house|doge|immigra\w*|illegals?|border|deport\w*|racis\w*|racial\w*|supremac\w*|dei|woke|blm|antifa|nazi\w*|fascis\w*|communis\w*|socialis\w*|marxis\w*|israel\w*|gaza|palestin\w*|hamas|ukrain\w*|russia\w*|putin|iran\w*|war|wars|genocide|murder\w*|kill\w*|shot|shoot\w*|stab\w*|rape\w*|crime\w*|criminal\w*|police|cops?|prison\w*|jail\w*|terror\w*|abortion\w*|gender|trans|transgender|pronouns?|islam\w*|muslim\w*|christian\w*|jew\w*|legacy media|mainstream media|propaganda|soros|epstein|lawfare|judge|court|tariff\w*|government|federal|fbi|cia|usaid|nigga\w*|fuck\w*|shit\w*|bitch\w*|retard\w*|porn\w*|sex\w*)\b/i;
 
 // ---------- X posts ----------
 
@@ -94,19 +105,18 @@ async function pollPosts() {
   const cands = [];
   for (const p of fresh.sort((a, b) => b.created - a.created).slice(0, 25)) {
     const text = cleanPost(p.raw);
-    const words = wordCount(text);
     const save = (verdict, why, author = null, t = text) => q(`INSERT INTO x_posts (id, created_at, text, words, author, verdict, why, checked_at) VALUES (?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET text = excluded.text, words = excluded.words, author = COALESCE(excluded.author, x_posts.author), verdict = excluded.verdict, why = excluded.why, checked_at = excluded.checked_at`)
       .run(p.id, p.created, t, wordCount(t), author, verdict, why, Date.now());
     if (/^RT @/i.test(p.raw)) { save('skip', 'repost'); continue; }
-    if (words < 2) { save('skip', `${words} word(s)`); continue; }
+    if (!longEnough(text)) { save('skip', `${charCount(text)} chars`); continue; }
     if (HARD_SKIP.test(text)) { save('skip', 'off-limits topic'); continue; }
     let info;
     try { info = await lookupPost(p.id); } catch (e) { save('pending', `lookup failed: ${e.message}`); continue; }
     if (info.missing) { save('skip', 'deleted or unavailable'); continue; }
     if (info.author && info.author !== HANDLE) { save('skip', `repost of @${info.author}`, info.author); continue; }
     const t2 = cleanPost(info.text) || text;
-    if (wordCount(t2) < 2) { save('skip', 'under 2 words', info.author, t2); continue; }
+    if (!longEnough(t2)) { save('skip', `${charCount(t2)} chars`, info.author, t2); continue; }
     if (HARD_SKIP.test(t2)) { save('skip', 'off-limits topic', info.author, t2); continue; }
     save('pending', 'awaiting content check', info.author, t2);
     cands.push({ id: p.id, text: t2 });
@@ -120,8 +130,9 @@ async function pollPosts() {
   }
 }
 
+// Newest kept post that's long enough (older keeps were judged under the old 2-word rule, so check length here too).
 export function latestPost() {
-  return q("SELECT id, created_at, text FROM x_posts WHERE verdict = 'keep' ORDER BY created_at DESC LIMIT 1").get() || null;
+  return q("SELECT id, created_at, text FROM x_posts WHERE verdict = 'keep' ORDER BY created_at DESC LIMIT 50").all().find((p) => longEnough(p.text)) || null;
 }
 
 function statusFromPost(p) {
