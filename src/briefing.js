@@ -41,7 +41,7 @@ async function longComplete({ system, user, maxTokens }) {
   const attempt = (m) => chatOnce({ ...m, timeoutMs: Math.max(m.timeoutMs, 600_000), maxTokens }, body);
   let r;
   try {
-    r = await attempt(MODELS.primary);
+    r = await attempt(MODELS.bulk);
     if (!(r.message.content || '').trim()) throw new Error('empty content');
   } catch (e) {
     if (!MODELS.fallback.baseURL) throw e;

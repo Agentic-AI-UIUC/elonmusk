@@ -32,16 +32,57 @@ export const cfg = {
   operatorUserIds: list(process.env.OPERATOR_USER_IDS),
   operatorRoleIds: list(process.env.OPERATOR_ROLE_IDS),
 
+  // Layered models (router.js picks per ask, ROUTE_TIERS overrides). main, Grok 4.6: images and the first backup.
+  // bulk, Grok 4.3 with 1M context: the answers and commands, the memory layer that reads the whole server
+  // history, the fact-check, briefings, profiles, learning, summaries. fallback, Kimi K2 Thinking: last resort.
   llm: {
     baseURL: process.env.LLM_BASE_URL,
     apiKey: process.env.LLM_API_KEY,
-    model: process.env.LLM_MODEL || 'xai.grok-4.3',
+    model: process.env.LLM_MODEL || 'xai.grok-4.6',
     maxTokens: num(process.env.LLM_MAX_TOKENS, 12000),
-    timeoutMs: num(process.env.LLM_TIMEOUT_MS, 60000),
+    timeoutMs: num(process.env.LLM_TIMEOUT_MS, 90000),
+    contextTokens: num(process.env.LLM_CONTEXT_TOKENS, 500_000),
     vision: process.env.LLM_VISION !== 'false',
     // Grok 4.3 on Bedrock accepts reasoning_effort. High everywhere that isn't throwaway banter (medium kept only for one-liners).
     effortMts: process.env.LLM_REASONING_MTS || 'high',
     effortPublic: process.env.LLM_REASONING_PUBLIC || 'high',
+  },
+  bulk: {
+    baseURL: process.env.BULK_BASE_URL || process.env.LLM_BASE_URL,
+    apiKey: process.env.BULK_API_KEY || process.env.LLM_API_KEY,
+    model: process.env.BULK_MODEL || 'xai.grok-4.3',
+    maxTokens: num(process.env.BULK_MAX_TOKENS, 12000),
+    timeoutMs: num(process.env.BULK_TIMEOUT_MS, 120000),
+    contextTokens: num(process.env.BULK_CONTEXT_TOKENS, 1_000_000),
+    vision: process.env.BULK_VISION !== 'false',
+  },
+  // Memory layer: before (and while) the main model thinks, the bulk model reads every message this audience can
+  // see and returns the evidence for the question. Verifier: the bulk model checks each substantive draft.
+  recall: {
+    enabled: process.env.RECALL_ENABLED !== 'false',
+    maxChars: num(process.env.RECALL_MAX_CHARS, 2_600_000),
+    effort: process.env.RECALL_EFFORT || 'low',
+    timeoutMs: num(process.env.RECALL_TIMEOUT_MS, 75000),
+    dailyMax: num(process.env.RECALL_DAILY_MAX, 400),
+  },
+  verify: {
+    enabled: process.env.VERIFY_ENABLED !== 'false',
+    effort: process.env.VERIFY_EFFORT || 'low',
+    timeoutMs: num(process.env.VERIFY_TIMEOUT_MS, 15000),
+  },
+  // Router (router.js). ROUTE_TIERS overrides which model runs each kind of ask, e.g. "banter:bulk,admin:main".
+  // A main-model call slower than this many seconds on a banter ask is dropped for the next model in the chain.
+  route: {
+    tiers: process.env.ROUTE_TIERS || '',
+    banterTimeoutMs: num(process.env.BANTER_TIMEOUT_MS, 25000),
+  },
+  // USD per 1M tokens (Bedrock list prices, Standard tier, Dec 2026): input, cached input read, output.
+  // MODEL_PRICES overrides or adds models as JSON: {"xai.grok-4.6":[2.2,0.55,6.6]}.
+  prices: {
+    'xai.grok-4.6': [2.2, 0.55, 6.6],
+    'xai.grok-4.3': [1.25, 0.2, 2.5],
+    'moonshotai.kimi-k2-thinking': [0.6, 0.6, 2.5],
+    ...(() => { try { return JSON.parse(process.env.MODEL_PRICES || '{}'); } catch { return {}; } })(),
   },
   fallback: {
     baseURL: process.env.FALLBACK_BASE_URL,
@@ -49,6 +90,7 @@ export const cfg = {
     model: process.env.FALLBACK_MODEL || 'moonshotai.kimi-k2-thinking',
     maxTokens: num(process.env.FALLBACK_MAX_TOKENS, 6000),
     timeoutMs: num(process.env.FALLBACK_TIMEOUT_MS, 60000),
+    contextTokens: num(process.env.FALLBACK_CONTEXT_TOKENS, 250_000),
     vision: process.env.FALLBACK_VISION === 'true',
   },
 

@@ -82,7 +82,7 @@ Return a JSON object mapping each member id to {"stated_name": string|null, "pro
 
 async function writeBatch(batch) {
   const user = `${INSTRUCTIONS}\n\n${batch.map((b) => `=== MEMBER id=${b.id} display_name="${b.name}" ===\n${b.text}`).join('\n\n')}`;
-  const m = MODELS.primary;
+  const m = MODELS.bulk;
   const r = await chatOnce({ ...m, timeoutMs: Math.max(m.timeoutMs, 300_000) }, {
     messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }],
     max_tokens: 6000, reasoning_effort: 'low',

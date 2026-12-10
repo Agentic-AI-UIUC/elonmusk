@@ -104,6 +104,15 @@ if (!cols('facts').includes('scope')) db.exec("ALTER TABLE facts ADD COLUMN scop
 // Where a fact or note came from: 'private' facts and every note are only used where that channel's readers already are.
 if (!cols('facts').includes('source_channel_id')) db.exec('ALTER TABLE facts ADD COLUMN source_channel_id TEXT');
 if (!cols('user_notes').includes('channel_id')) db.exec('ALTER TABLE user_notes ADD COLUMN channel_id TEXT');
+// Layered answers (Dec 10, 2026): the router's pick, main-model cached tokens, total cost over every layer in USD,
+// and a JSON record of each layer's model, tokens, cache hits, time and cost plus the fact-check verdict.
+{
+  const u = cols('usage_log');
+  if (!u.includes('route')) db.exec('ALTER TABLE usage_log ADD COLUMN route TEXT');
+  if (!u.includes('tokens_cached')) db.exec('ALTER TABLE usage_log ADD COLUMN tokens_cached INTEGER DEFAULT 0');
+  if (!u.includes('cost_usd')) db.exec('ALTER TABLE usage_log ADD COLUMN cost_usd REAL DEFAULT 0');
+  if (!u.includes('layers')) db.exec('ALTER TABLE usage_log ADD COLUMN layers TEXT');
+}
 
 const stmtCache = new Map();
 export function q(sql) {
