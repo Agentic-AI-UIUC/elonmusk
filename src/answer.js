@@ -19,6 +19,7 @@ import { renderMath } from './math.js';
 import { visibleFacts, visibleNotes } from './scope.js';
 import { semanticWindows, fmtWindow } from './tools.js';
 import { eventsBlock } from './events.js';
+import { checkLinks } from './links.js';
 
 const NO_MENTIONS = { parse: [], repliedUser: false };
 // Replies from before the Elon persona switch said "I'm the Agentic AI club bot"; keep them out of context.
@@ -217,12 +218,25 @@ export function primeLayers(ctx, { qText, probe, contextText, place, guild, chan
   if (!ctx.route) ctx.route = routeAsk(empty ? '' : qText, { place, recent: ctx.recent, operator: !!ctx.isOperator && !!place, adminAsk: ctx.adminAsk });
   const internal = !!place && !place.public;
   ctx.liveFacts = () => [`Roles (live):\n${liveRoleFacts(guild, { perms: internal })}`, channelMapText ? `Channels and threads this audience can see (live):\n${channelMapText}` : ''].filter(Boolean).join('\n\n');
-  if (!place || !ctx.route.recall) return '';
+  // Questions about the server's past lost their specifics to the terse voice on the Dec 10 eval ("The role
+  // thing." for "what was the thing he asked you to undo", an announcement answer with no link): say what a full one has.
+  const pastQ = ['recall', 'lookup', 'general'].includes(ctx.route.kind) && (HISTORY_Q.test(qText || '') || /\b(?:said|say|asked|ask|told|decid\w*|land(?:ed)?|plan\w*|happen\w*|undo|mean|meant)\b/i.test(qText || ''));
+  const shapeNote = pastQ ? `\n\nNote: this asks about something said or done in the server. Line 1 answers it plainly (name the thing or the person; resolve "he", "the guy", "that thing" from the chat). Then the specifics that pin it down: who (@handle), when (the date), their exact words in quotes if they ask what someone said or asked, and the jump link or ref to the message. Short is fine, vague is not.` : '';
+  if (!place || !ctx.route.recall) return shapeNote;
   // Catch-ups ran to 3,900 characters (three Discord messages) on the Dec 10 eval and scored lower for it.
   const shape = ctx.route.kind === 'research' ? `\n\nNote: this is a catch-up. Lead with one line on where things stand, then at most 8 short bullets (who owns it, status, what's next, a link each), under 1,800 characters total. Newest facts first; skip anything that didn't change.` : '';
-  if (ctx.route.recall === 'tool') return shape + `\n\nNote: deep_recall is your memory layer, a 1M-context model that reads the full history of every channel this audience can see. It takes 20-40 seconds, so answer from the knowledge blocks${place && !place.public ? ', the archive' : ''} and a search_messages call or two first. Call deep_recall only when those don't settle it, or when the answer spans weeks or several channels.`;
+  if (ctx.route.recall === 'tool') return shape + shapeNote + `\n\nNote: deep_recall is your memory layer, a 1M-context model that reads the full history of every channel this audience can see. It takes 20-40 seconds, so answer from the knowledge blocks${place && !place.public ? ', the archive' : ''} and a search_messages call or two first. Call deep_recall only when those don't settle it, or when the answer spans weeks or several channels.`;
   ctx.recall = startRecall({ guild, botId: ctx.client?.user?.id, place, question: qText, recent: ctx.recent.split('\n').slice(-25).join('\n'), askerName: ctx.asker?.name, acct: ctx.layers });
-  return `\n\nNote: your memory layer (a 1M-context model) is reading the full history of every channel this audience can see for this question right now. For anything about this server's past (people, projects, decisions, events, who said or built what, plans, status), call deep_recall first and build on its evidence and links. Live state (roles, channels, permissions) comes from Discord and tools, not memory.`;
+  return shapeNote + `\n\nNote: your memory layer (a 1M-context model) is reading the full history of every channel this audience can see for this question right now. For anything about this server's past (people, projects, decisions, events, who said or built what, plans, status), call deep_recall first and build on its evidence and links. Live state (roles, channels, permissions) comes from Discord and tools, not memory.`;
+}
+
+// The link check over everything this answer saw (prompt, chat, recalled windows, tool results). Logged when it
+// changes something, so a model that keeps mangling ids shows up.
+export function linkCheck(text, ctx, extra = '') {
+  const r = checkLinks(text, [...(ctx?.corpus || []), extra].join('\n'));
+  if (r.fixed.length || r.dropped.length) console.warn(`[links] ${ctx?.place?.label || ''}: fixed ${r.fixed.length}, dropped ${r.dropped.length}: ${[...r.fixed.map(([a, b]) => `${a} -> ${b}`), ...r.dropped.map((u) => `dead ${u}`)].join(' | ').slice(0, 600)}`);
+  if (ctx) ctx.links = { fixed: r.fixed.length, dropped: r.dropped.length, unknown: r.unknown.length };
+  return r;
 }
 
 // After the answer: total cost and cached tokens over every layer, for usage_log and the console.
@@ -388,7 +402,7 @@ export async function handleQuestion({ client, source, message, interaction, que
     // Layer 1, the router: what kind of ask this is decides the path (effort, model, memory read, fact-check, prompt).
     route = planRoute({ qText: stripped || isInt ? qText : '', message: isInt ? null : message, place, member, channelId: channel.id, recent: contextText.slice(-1500) });
     if (route.slim || route.archive === false) archive = null;
-    const system = systemPrompt({ mode, place, channelMapText, reminders, operator, operatorNames: operator ? operatorNames(guild) : null, asker: { id: userId, name: askerName }, channelName, facts, notes, briefing: route.slim ? null : briefing, archive, events, usedToday, cap: capFor(member), emojis: mode === 'public' ? serverEmojis(guild) : [], slim: route.slim });
+    const system = systemPrompt({ mode, place, channelMapText, reminders, operator, operatorNames: operator ? operatorNames(guild) : null, asker: { id: userId, name: askerName }, channelName, facts, notes, briefing: route.slim ? null : briefing, archive, events, usedToday, cap: capFor(member), emojis: mode === 'public' ? serverEmojis(guild) : [], slim: route.slim, question: qText });
 
     // An empty ping is about whatever the chat was just discussing: let the last few lines pick the notes.
     const probe = stripped ? qText : contextText.split('\n').slice(-6).join(' ');
@@ -416,6 +430,9 @@ export async function handleQuestion({ client, source, message, interaction, que
     }
     res = await runAgent({ mode, question: qText, contextText, images, ctx, onStatus, system });
     text = resolveRefs(res.text, archive?.refs);
+    // Every link must come from this answer's evidence: near misses get the real URL, dead jump links go.
+    const links = linkCheck(text, ctx, contextText);
+    text = links.text;
     // Last layer: nothing in the reply may point an audience at a channel it can't read.
     const guarded = tierGuard(text, place, guild);
     if (guarded.removed.length) console.warn(`[guard] removed from a reply in ${place?.label}: ${guarded.removed.join(', ')}`);

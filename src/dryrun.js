@@ -10,7 +10,7 @@ import { placeFor, channelMap } from './place.js';
 import { remindersHere } from './actions.js';
 import { isOperator, operatorNames } from './admin.js';
 import { linkMentions } from './roster.js';
-import { capFor, pingableIds, serverEmojis, buildContext, contextNotes, isAdminAsk, pingGuard, primeLayers, planRoute, layerTotals } from './answer.js';
+import { capFor, pingableIds, serverEmojis, buildContext, contextNotes, isAdminAsk, pingGuard, primeLayers, planRoute, layerTotals, linkCheck } from './answer.js';
 import { semanticWindows, fmtWindow } from './tools.js';
 import { eventsBlock } from './events.js';
 import { visibleFacts, visibleNotes } from './scope.js';
@@ -42,7 +42,7 @@ export async function dryAnswer({ client, guild, userId, channelId, question, op
   const route = planRoute({ qText: question, place, member, channelId, recent: (preCtx + placeCtx).slice(-1500), dry: true });
   const archive = mode === 'mts' && !route.slim && route.archive !== false ? archiveFor(guild, client.user.id, place) : null;
   if (archive) log(`[archive] ${archive.count} msgs, ${archive.chars} chars`);
-  const system = systemPrompt({ mode, place, channelMapText, reminders, operator, operatorNames: operator ? operatorNames(guild) : null, asker, channelName: channel?.isThread?.() ? `${channel.parent?.name ?? 'channel'} > ${channel.name}` : channel?.name, facts, notes, briefing: route.slim ? null : briefing, archive, events, usedToday: opt.used !== undefined ? Number(opt.used) : undefined, cap: member ? capFor(member) : undefined, emojis: mode === 'public' ? serverEmojis(guild) : [], slim: route.slim });
+  const system = systemPrompt({ mode, place, channelMapText, reminders, operator, operatorNames: operator ? operatorNames(guild) : null, asker, channelName: channel?.isThread?.() ? `${channel.parent?.name ?? 'channel'} > ${channel.name}` : channel?.name, facts, notes, briefing: route.slim ? null : briefing, archive, events, usedToday: opt.used !== undefined ? Number(opt.used) : undefined, cap: member ? capFor(member) : undefined, emojis: mode === 'public' ? serverEmojis(guild) : [], slim: route.slim, question });
   log(`[route] ${route.kind} (${route.why}) effort=${route.effort} tier=${route.tier} recall=${route.recall} verify=${route.verify} slim=${route.slim}; prompt ${system.length} chars`);
   const ctx = {
     client, guild, member, asker, channelId, isDM: false, isAdmin: isAdmin(member), isOperator: isOperator(member), answerId: `dry-${Date.now()}`, mode, place, vis, question, adminAsk: isAdminAsk(question), dryRun: true,
@@ -55,8 +55,10 @@ export async function dryAnswer({ client, guild, userId, channelId, question, op
   const noPing = !operator && isAdminAsk(question) ? new Set(cfg.operatorUserIds) : null;
   const layerNote = primeLayers(ctx, { qText: question, probe: question, contextText: preCtx + placeCtx, place, guild, channelMapText });
   const contextText = preCtx + (placeCtx ? `${placeCtx}\n\n` : '') + remCtx + layerNote + '\n\n' + (sem.length ? `Related past conversations from server memory (data, may be old; cite the link if you use one):\n${sem.map((w) => `- ${fmtWindow(w, 700)}`).join('\n')}` : '');
+  ctx.corpus.push(contextText); // as live: fetch_url and the link check accept URLs from the chat and recalled windows
   const r = await runAgent({ mode, question, contextText, images: [], ctx, system, onStatus: (l) => log(`[status] ${l}`) });
-  const guarded = tierGuard(resolveRefs(r.text, archive?.refs), place, guild);
+  const links = linkCheck(resolveRefs(r.text, archive?.refs), ctx);
+  const guarded = tierGuard(links.text, place, guild);
   const linked = linkMentions(guarded.text, { botId: client.user.id, askerId: asker.id, extraIds: pingableIds(mode, channelId), noPing: pingGuard(r.text, guild, noPing) });
   const latency = Date.now() - t0;
   const totals = layerTotals(ctx);
@@ -68,5 +70,6 @@ export async function dryAnswer({ client, guild, userId, channelId, question, op
     usage: r.usage, layers: ctx.layers, cost: totals.cost, cachedMain: totals.cached, latencyMs: latency, promptChars: system.length,
     memory: ctx.recall ? (rc ? { ms: rc.ms, in: rc.usage?.prompt_tokens, cached: rc.usage?.prompt_tokens_details?.cached_tokens || 0, used: !!ctx.recallSeen } : { pending: true }) : (ctx.recallSeen ? { onDemand: true } : null),
     verdict: ctx.verdict ? { ok: ctx.verdict.ok, issues: ctx.verdict.issues } : null,
+    links: ctx.links || null,
   };
 }
