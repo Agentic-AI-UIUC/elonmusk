@@ -121,6 +121,7 @@ Bot admins are exempt from the per-user limits. `/bot reset-limits` clears today
 
 `knowledge/` holds what the bot knows about the club beyond Discord itself.
 
+- `structure.md`: how the club is organized now (board, FDE levels, the member role, joining, applications), written from the club's public restructure announcement and #role-description, with exact quotes and what's not announced yet. It goes into every prompt as the CLUB STRUCTURE block, ahead of the website text. Update it when the club posts changes; until then the live #announcements and #role-description posts win over it.
 - `club.md`: public text from the club website and GitHub. It goes into every prompt as the CLUB block (first 9,000 characters). It's in git, since everything in it is already public on the website and GitHub.
 - `internal-notes.md`: optional maintainer notes for internal places only (MTS and staff channels), such as which internal doc tracks tasks. It's MTS and exec context, so it's gitignored; see `internal-notes.example.md`.
 - `people.json`: the people directory, mapping Discord ids to real names, club roles, nicknames and LinkedIn URLs. It powers the PEOPLE block, real-name mentions ("Ada (@adalove)") and name-to-ping matching.

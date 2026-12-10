@@ -115,7 +115,7 @@ Posts come from Polymarket's public XTracker API. Only his own posts count: X's 
 | `src/profiles.js` | member profiles from their own messages |
 | `src/people.js` | the people directory from `knowledge/people*.json` |
 | `src/roster.js` | live roles and members, @name to mention linking |
-| `src/events.js` | club events, announcements, `knowledge/club.md` |
+| `src/events.js` | club events, announcements (posts from the last 30 days nearly whole), info channels, `knowledge/club.md`, `knowledge/structure.md` |
 | `src/presence.js` | Discord status from X posts and upcoming events |
 | `src/math.js` | LaTeX to images and Unicode |
 | `src/scheduler.js` | reminders, nightly jobs, digest |

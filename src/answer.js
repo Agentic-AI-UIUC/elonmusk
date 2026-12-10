@@ -158,8 +158,13 @@ export function contextNotes({ qText, operator, isOp = operator, askerName, aske
   // Admin-sounding asks the bot can't act on here: a plain no, never a reinterpretation ("archive #x" is not "show me #x").
   if (!operator && !isOp && isAdminAsk(qText)) out += `\n\nNote: this may be a server-admin request. ${askerName} is not an operator. If they want you to change the server (archive, delete, lock, roles, bans...), say in one line that you can't do it for them and name who can, as plain names without @ (${names}); they won't be pinged. Don't reinterpret it as a different request and don't dump the channel's content. If it's just a question (how-to, opinion), answer it.`;
   if (reminders && /remind|schedul|ping|nag|recurr|daily|every|stop/i.test(qText || '')) out += `\n\nScheduled reminders touching this place (live database records; this is the truth):\n${reminders}`;
+  if (STRUCTURE_Q.test(qText || '')) out += `\n\nNote: if this is about how the club is organized now (the Dec 9, 2026 restructure: the member role, joining, applications, the board and VPs, FDE levels, MTS, who sees what in the server, how many spots), answer what ${askerName} means (read typos for intent: "will the member role be dicuss next semester" means dissolved, so lead with yes or no on that), from the CLUB STRUCTURE block and the board's public follow-ups. Give the post's specifics that bear on it in 2-5 short lines (its own wording for the key line, names, dates, what's still TBD), say plainly what the post doesn't say, and always end with the masked link to the announcement or #role-description. Your earlier replies in this channel are not a source, and some added things the post never said; don't repeat anything you can't find in CLUB STRUCTURE.`;
   return out;
 }
+
+// Questions about the club's structure, roles and joining (the restructure). Broad on purpose: the note it adds
+// only says where the answer comes from and how much detail to give.
+export const STRUCTURE_Q = /\b(restructur\w*|member ?roles?|membership|members?|fdes?|forward[- ]deployed|mts|vps?|vice president|board|exec|join(?:ing)?|apply|applica\w*|selection|recruit\w*|roles?|positions?|spots?|info night|deadlines?|president|structure|organi[sz]ation|public server|private server|client threads?)\b/i;
 
 async function getImages(message) {
   const out = [];

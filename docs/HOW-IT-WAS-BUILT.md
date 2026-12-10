@@ -302,3 +302,15 @@ Result: no secrets had been pushed, but internal names and notes had, so they we
 | 10:12 PM | No reposts or replies, just his posts. |
 
 Result: the status is his newest post of his own with at least 9 characters not counting spaces. Reposts and replies are skipped, there is no topic filter, and every stored post was checked again under the new rules.
+| 10:28 PM | His status shows "Beautiful", but that's not his most recent post on X. Fix that bug. |
+
+Result: a rule-version check compared with `!==`, so every restart (and every dry run) re-ran an old migration that wiped the stored posts, and the status fell back to an older post while they refilled. Versions now only move forward, with a test that a restart keeps the stored posts.
+
+### The restructure (Dec 9 evening)
+
+| Time | Prompt |
+|-|-|
+| 10:22 PM | Get Elon versed in the club's new structure. It should understand what's going on and be able to explain it when people ask in public. |
+| 10:35 PM | Make sure it gives the details from the restructure post. Right now it didn't answer a member's question. |
+
+Result: `knowledge/structure.md` (the board, FDE levels, the member role, applications, exact quotes, and what isn't announced yet) goes into every prompt, recent announcements go in nearly whole instead of cut at 420 characters, and structure questions get a note to answer what was asked with the post's specifics and a link, instead of a one-liner.

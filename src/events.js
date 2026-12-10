@@ -39,18 +39,23 @@ export async function eventsBlock(guild, { max = 40 } = {}) {
     const rows = q(`SELECT id, channel_id, author_name, created_at, content FROM messages WHERE channel_id IN (${ph})
                     AND length(trim(COALESCE(content, ''))) > 0 ORDER BY created_at DESC LIMIT ?`).all(...ids, max).reverse();
     if (rows.length) {
+      // Posts from the last 30 days go in nearly whole (a restructure or recruiting post runs ~2,700 characters); older ones are trimmed.
+      const recent = Date.now() - 30 * 86400e3;
       parts.push(`#announcements, last ${rows.length} posts (oldest first; dates are when posted, events may be later):\n` +
-        rows.map((r) => `- [${fmtTime(r.created_at, true)}] ${r.author_name}: ${truncate(r.content.replace(/\s+/g, ' '), 420)} <${jumpLink(r.channel_id, r.id)}>`).join('\n'));
+        rows.map((r) => `- [${fmtTime(r.created_at, true)}] ${r.author_name}: ${truncate(r.content.replace(/\s+/g, ' '), r.created_at > recent ? 4000 : 420)} <${jumpLink(r.channel_id, r.id)}>`).join('\n'));
     }
   }
   return parts.join('\n\n');
 }
 
-// Small "Information" channels (what the club is, roles, project lists) go in whole.
-export function infoChannelsBlock(maxChars = 12000) {
+// Small "Information" channels (what the club is, roles, project lists) go in whole, in the order INFO_CHANNEL_NAMES
+// lists them, so the important ones (roles first) are never the part that gets cut.
+export function infoChannelsBlock(maxChars = 16000) {
+  const order = (name) => { const i = cfg.infoChannelNames.indexOf(String(name).toLowerCase()); return i < 0 ? 99 : i; };
   const rows = q(`SELECT c.name, m.author_name, m.created_at, m.content FROM messages m JOIN channels c ON c.id = m.channel_id
                   WHERE c.is_thread = 0 AND lower(c.name) IN (${cfg.infoChannelNames.map(() => '?').join(',') || "''"})
-                  AND length(trim(COALESCE(m.content,''))) > 0 ORDER BY c.name, m.created_at`).all(...cfg.infoChannelNames);
+                  AND length(trim(COALESCE(m.content,''))) > 0 ORDER BY c.name, m.created_at`).all(...cfg.infoChannelNames)
+    .sort((a, b) => order(a.name) - order(b.name) || a.created_at - b.created_at);
   if (!rows.length) return '';
   let out = '';
   let cur = '';
@@ -70,6 +75,15 @@ export function internalNotes() {
   if (notesCache !== null) return notesCache;
   try { notesCache = fs.readFileSync(path.join(KDIR, 'internal-notes.md'), 'utf8').slice(0, 4000).trim(); } catch { notesCache = ''; }
   return notesCache;
+}
+
+// knowledge/structure.md: how the club is organized now (board, roles, levels, joining, applications), written from
+// the club's public announcement. Public, so it goes in every place.
+let structureCache = null;
+export function structureKnowledge() {
+  if (structureCache !== null) return structureCache;
+  try { structureCache = fs.readFileSync(path.join(KDIR, 'structure.md'), 'utf8').slice(0, 9000).trim(); } catch { structureCache = ''; }
+  return structureCache;
 }
 
 export function clubKnowledge() {
