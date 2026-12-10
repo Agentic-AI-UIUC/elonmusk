@@ -76,3 +76,12 @@ test('code keeps its parentheses through ref linking and the guard', async () =>
   assert.equal(resolveRefs(code, new Map([['m1', { channelId: 'G', id: '101' }]])), code);
   assert.equal(tierGuard(`${code} ${link('E', '103')}`, places.general).text.includes('c.lower() for c in s if c.isalnum()'), true);
 });
+
+test('a link labeled with its own URL becomes a plain link', async () => {
+  const { tierGuard } = await import('../src/guard.js');
+  const place = { public: true, allowed: new Set(), label: '#general' };
+  const out = tierGuard('Last flight Nov 13. [https://www.spacex.com/launches](https://www.spacex.com/launches) and [SpaceX](<https://www.spacex.com>)', place).text;
+  assert.match(out, /<https:\/\/www\.spacex\.com\/launches>/);
+  assert.doesNotMatch(out, /\[https:/);
+  assert.match(out, /\[SpaceX\]\(<https:\/\/www\.spacex\.com>\)/, 'real masked links stay');
+});

@@ -49,7 +49,9 @@ export function tierGuard(text, place, guild = null) {
   const out = parts.map((seg) => {
     if (seg.startsWith('`')) return seg;
     const before = removed.length;
-    let s = seg;
+    // Discord shows a masked link whose label is itself a URL as raw markdown ("[https://x](https://x)"), so
+    // those become a plain <url> (still no embed).
+    let s = seg.replace(/\[\s*<?(https?:\/\/[^\]\s>]+)>?\s*\]\(\s*<?(https?:\/\/[^)\s>]+)>?\s*\)/g, (all, a, b) => (a.replace(/\/$/, '') === b.replace(/\/$/, '') ? `<${b}>` : all));
     // Masked jump links: [label](<https://discord.com/channels/g/c/m>) and bare ones.
     s = s.replace(/\[([^\]\n]{0,80})\]\(\s*<?https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/channels\/\d+\/([\w-]+)(?:\/\d+)?>?\s*\)/g, (all, label, cid) => {
       if (audienceMaySee(place, cid, guild)) return all;
