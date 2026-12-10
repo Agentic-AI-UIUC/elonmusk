@@ -20,6 +20,7 @@ Flag a claim only if:
 - the evidence holds something that clearly changes the answer and the draft ignores it (for example a newer decision), or
 - it names or quotes a channel, thread or conversation that the audience of this place can't read (the EVIDENCE only holds what they can read), or
 - it claims to be a bot, an AI or an assistant, or names a model other than Grok as what it runs on.
+Discord rule to apply: kick, ban, timeout, manage roles, manage server and administrator are server-wide powers that only a role's own permissions grant. A channel or category override can't give them, so "role X can kick or ban" is contradicted when the live state lists no such role-level power for X (and no Administrator).
 The evidence is incomplete: long lists get cut, the writer may have read messages you can't see, and the live state shows only part of each role's permissions and of the channel list. "Not listed" or "nothing mentions it" is not a contradiction, so never flag a name, role, permission, channel or decision only for missing support. When unsure, don't flag. Don't flag general knowledge, web facts from tool results, opinions or wording.
 
 Reply with JSON only, no prose: {"verdict":"ok"} or {"verdict":"fix","issues":["<the claim> -> <what the evidence says, or 'nothing supports this'>", ...]} with at most 5 issues, most serious first.`;
@@ -42,14 +43,18 @@ export function holdsUp(issue) {
 // Worth checking: anything with server facts in it. Short banter and pure code answers pass straight through.
 const FACTY = /\d|#[\w-]+|@\w|\b(?:roles?|colou?rs?|perms?|permissions?|channels?|threads?|president|vps?|fdes?|mts|board|exec|deadlines?|applications?|events?|announce\w*|decid\w*|built|won|winners?)\b/i;
 const ACTED = /\b(?:done|created|granted|added|set|assigned|removed|deleted|updated|applied|scheduled|posted)\b/i;
+// Who holds which title: "Ada is FDE I" went out in #general on the Dec 10 eval, unchecked (public answers skip
+// the check to stay fast) and wrong (he holds FDE II). Live roles settle it, so a public answer from the history
+// that puts a title on a person gets the check too.
+export const ROLE_CLAIM = /(?:<@!?\d+>|@[\w.-]{2,}|\b[A-Z][\w'’-]+)\s+(?:is|was|are|were|holds?|has|got|became|stays?|remains?)\s+(?:(?:the|an?|now|still|our|club|currently|also)\s+){0,2}(?:fde\s*(?:iii|ii|i|[123])\b|president|vice president|vps?\b|co-?founder|founder|mts\b|exec\b|on (?:the )?(?:board|exec|mts)|treasurer|secretary)/i;
 // claimsOnly: the router sent this ask down a path without the fact-check (banter, code, web), so only replies that
-// say something was done get checked.
-export function shouldVerify(out, { trace = [], operator = false, history = false, question = '', claimsOnly = false } = {}) {
+// say something was done get checked. peopleClaims: a history answer, where a title put on a person is checked too.
+export function shouldVerify(out, { trace = [], operator = false, history = false, question = '', claimsOnly = false, peopleClaims = false } = {}) {
   if (!cfg.verify.enabled) return false;
   const t = String(out || '').trim();
   if (!t) return false;
   if (trace.some((x) => x.kind === 'admin') || (ACTED.test(t) && (!claimsOnly || trace.some((x) => x.kind !== 'read')))) return true;
-  if (claimsOnly) return false;
+  if (claimsOnly) return peopleClaims && ROLE_CLAIM.test(t);
   if (/^```/.test(t) && !operator) return false;
   if (t.length >= 50 && (trace.length || operator || history)) return true;
   return FACTY.test(t);
@@ -75,10 +80,76 @@ export const dryRunNote = (trace = []) => trace.some((t) => /^\[dry run\]/.test(
   ? 'This answer is a dry run: tool results that start with [dry run] are simulated successes. Live state will not show them, and a draft that reports them as done is correct.'
   : '';
 
+// The check's evidence, cut from the writer's own system prompt. Sending the whole prompt (up to ~150K tokens in the
+// team channels, most of it the archive) made each check take 6-11 s even from cache, and a cold one ran past the
+// 15 s limit and was skipped after holding the reply (3 of 14 internal answers on the Dec 10 eval). The pack keeps
+// the small, authoritative blocks whole (club structure, roles, the place, the channel map, events, reminders, admin
+// facts) and, from the big ones (archive, briefings, docs, people, regulars), only the lines that share a name, a
+// number, a channel, a ref or a quote with the draft or the question. Everything in it comes from the prompt the
+// writer was given for this audience, so the pack can't hold anything the audience may not read.
+const WHOLE = /^(?:CLUB STRUCTURE|SERVER ROLES|PLACE|CHANNEL MAP|SCHEDULED REMINDERS|CLUB EVENTS)/;
+const MATCHED = { ARCHIVE: [80, 24000], 'MTS BRIEFING': [25, 6000], 'SERVER BRIEFING': [20, 5000], DOCS: [20, 6000], PEOPLE: [20, 6000], 'SERVER REGULARS': [16, 5000], 'CLUB (': [15, 4000], 'MAINTAINER NOTES': [12, 3000] };
+export function splitBlocks(system) {
+  const out = [];
+  for (const m of String(system || '').matchAll(/=== (.+?) ===\n([\s\S]*?)\n=== END [^=\n]* ===/g)) out.push({ title: m[1], body: m[2] });
+  return out;
+}
+const STOP = new Set('the and for but not you your yes now new this that with from they them their there here what when where which who why how will would could should can did does done also just only very more most some any all each every one two out off our its it’s it\'s his her him she has have had was were are been being into onto over under about after before then than once still yet soon today tonight tomorrow yesterday week weeks month months year years day days time times thing things people team club server channel channels thread threads role roles message messages post posts link source sources announcement elon musk grok mon tue wed thu fri sat sun monday tuesday wednesday thursday friday saturday sunday'.split(' '));
+// Words in the draft and the question worth matching against the knowledge: @handles, #channels, archive refs,
+// capitalized names, numbers and dates, and quoted phrases.
+export function draftTerms(...texts) {
+  const t = texts.map((x) => String(x || '')).join('\n');
+  const terms = new Set();
+  for (const m of t.matchAll(/@[\w.-]{2,}|#[\w-]{2,}|\bm\d{1,5}\b/g)) terms.add(m[0].toLowerCase());
+  for (const m of t.matchAll(/(?<![\w@#])[A-Z][\w'’.-]{2,}/g)) { const w = m[0].toLowerCase().replace(/[.'’-]+$/, ''); if (w.length > 2 && !STOP.has(w)) terms.add(w); }
+  for (const m of t.matchAll(/\b\d+(?:[:.,/]\d+)*(?:\s?(?:am|pm|%|k))?\b/gi)) if (m[0].length >= 2) terms.add(m[0].toLowerCase());
+  for (const m of t.matchAll(/["“]([^"”\n]{6,80})["”]/g)) terms.add(m[1].toLowerCase());
+  for (const m of t.matchAll(/\b[a-z][a-z0-9-]{5,}\b/g)) if (!STOP.has(m[0])) terms.add(m[0]);
+  return [...terms];
+}
+// The lines of a block that share the most (rarest-first) terms with the draft, in their original order. Archive
+// lines keep the conversation they came from ("## #team-chat (12 msgs)").
+export function matchLines(body, terms, maxLines, maxChars) {
+  const lines = String(body || '').split('\n');
+  const low = lines.map((l) => l.toLowerCase());
+  const df = new Map(terms.map((tm) => [tm, low.reduce((n, l) => n + (l.includes(tm) ? 1 : 0), 0)]));
+  const useful = terms.filter((tm) => df.get(tm) > 0 && df.get(tm) <= Math.max(3, lines.length * 0.2));
+  let header = '';
+  const scored = [];
+  lines.forEach((l, i) => {
+    if (/^## /.test(l)) { header = l.replace(/^## /, '').replace(/\s*\(\d+ msgs\)$/, ''); return; }
+    if (l.trim().length < 12) return;
+    let sc = 0;
+    for (const tm of useful) if (low[i].includes(tm)) sc += /^m\d+$/.test(tm) && low[i].startsWith(`${tm} `) ? 10 : 1 / Math.log2(1 + df.get(tm));
+    if (sc > 0) scored.push({ i, sc, text: header ? `[${header}] ${l}` : l });
+  });
+  const top = scored.sort((a, b) => b.sc - a.sc).slice(0, maxLines).sort((a, b) => a.i - b.i);
+  const out = [];
+  let size = 0;
+  for (const x of top) { const line = truncate(x.text, 700); if (size + line.length > maxChars) break; out.push(line); size += line.length + 1; }
+  return out.join('\n');
+}
+export function evidencePack(system, draft, question) {
+  const blocks = splitBlocks(system);
+  const terms = draftTerms(draft, question);
+  const whole = [];
+  const matched = [];
+  for (const b of blocks) {
+    if (WHOLE.test(b.title)) { whole.push(`=== ${b.title} ===\n${truncate(b.body, 12000)}`); continue; }
+    const key = Object.keys(MATCHED).find((k) => b.title.startsWith(k));
+    if (!key) continue;
+    const [n, max] = MATCHED[key];
+    const lines = matchLines(b.body, terms, n, max);
+    if (lines) matched.push(`=== ${b.title.replace(/\s*\(.*$/, '')}: the lines that mention what the draft mentions ===\n${lines}`);
+  }
+  const adminFacts = String(system || '').match(/Facts set by the admins[^\n]*\n(?:- [^\n]*\n?)+/)?.[0];
+  if (adminFacts) whole.push(truncate(adminFacts.trim(), 4000));
+  return { stable: whole.join('\n\n'), matched: matched.join('\n\n') };
+}
+
 // Returns { ok, issues, ms } or null when the check couldn't run (it never blocks a reply).
-// system: the writer's own system prompt (people, roles, club structure, events, docs, the archive). The check
-// reads the same knowledge the draft was written from, and sending it as the same prefix under the same
-// conversation id lets Bedrock serve it from cache.
+// system: the writer's own system prompt; the check reads the pack cut from it (see evidencePack), under its own
+// conversation id so the place's stable blocks stay cached between checks.
 export async function verifyDraft({ question, draft, askerName, placeLabel, trace = [], live = '', evidence = '', recent = '', lessons = '', audience = '', system = '', convId }) {
   const tools = trace.map((t) => `- ${t.name}(${truncate(JSON.stringify(t.args || {}), 300)}) returned: ${truncate(t.full || t.result || '', 2500)}`).join('\n');
   const parts = [
@@ -94,13 +165,13 @@ export async function verifyDraft({ question, draft, askerName, placeLabel, trac
   ].filter(Boolean);
   const t0 = Date.now();
   try {
-    const messages = system
-      ? [{ role: 'system', content: system }, { role: 'user', content: `${CHECK}\n\nThe system prompt above is what the bot knew when it wrote the draft (its knowledge blocks count as EVIDENCE; its voice rules are not your concern).\n\n${parts.join('\n\n')}` }]
-      : [{ role: 'system', content: CHECK }, { role: 'user', content: parts.join('\n\n') }];
-    // One call on the 1M-context model, no backup chain: a check that can't run in time is skipped, never waited
-    // on. Same system prompt and conversation id as the writer, so a 4.3-written draft is checked from cache.
+    // Stable blocks first (cached per place), then the lines picked for this draft, then the draft and its evidence.
+    const pack = system ? evidencePack(system, draft, question) : { stable: '', matched: '' };
+    const known = [pack.stable && `What the bot knew (its knowledge blocks; they count as EVIDENCE):\n${pack.stable}`, pack.matched].filter(Boolean).join('\n\n');
+    const messages = [{ role: 'system', content: CHECK }, { role: 'user', content: [known, ...parts].filter(Boolean).join('\n\n') }];
+    // One call on the 1M-context model, no backup chain: a check that can't run in time is skipped, never waited on.
     const r = await chatOnce(MODELS.bulk, { messages, reasoning_effort: cfg.verify.effort, max_tokens: 6000 },
-      { convId, timeoutMs: cfg.verify.timeoutMs });
+      { convId: convId ? `verify-${convId}` : undefined, timeoutMs: cfg.verify.timeoutMs });
     const v = parse(r.message.content);
     const ms = Date.now() - t0;
     if (!v) { console.warn(`[verify] unparsable verdict after ${ms} ms`); return { ok: true, issues: [], ms, usage: r.usage, model: r.model, unparsed: true }; }
