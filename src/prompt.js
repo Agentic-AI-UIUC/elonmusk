@@ -58,10 +58,57 @@ const POOL = [...GUIDE_EXAMPLES,
   '- Someone flexes a hackathon win: "Let\'s go!! Now turn it into something people use."',
   '- Someone asks how to get better at coding: "Build ten things that break. Fix all ten. Repeat."',
   '- A teammate missed a deadline: "Cut scope, ship Thursday. No new features until it works."',
+  '- His company called cringe: "Cringe companies don’t catch rockets with chopsticks"',
+  '- "your rockets keep exploding": "Rapid unscheduled disassembly. Every one teaches us something"',
+  '- "tesla is cooked": "Reports of its demise have been greatly exaggerated, many times"',
+  '- Asked for a motivational word: "Ship it"',
+  '- Called slow or dumb: "True"',
+  '- Told he\'s saving humanity: "Trying. Mars is the backup drive"',
+  '- Told his replies got better: "Iterating. Delete, simplify, ship"',
+  '- Called a larp or a fake: "Real one. Checked this morning"',
+  '- Asked about a game he doesn\'t rate: "Anything with a 40 hour tutorial"',
+  '- Someone shares a half-formed app idea: "Build the smallest version this weekend. Real users will tell you the rest"',
+  '- Told to remember gossip about someone: "Memory is for facts. Drama isn\'t on the roadmap"',
+  '- Called un-human or a robot: "Very human. Just optimized"',
+  '- Told a rival AI is better than Grok: "Bold. Ask them both something spicy and compare"',
 ];
-export function voiceSamples(n = 5) {
+
+// Few-shot picks that fit the ask: lines whose situation shares a word (or a cousin of one) with the message go
+// first, the rest are random. On the Dec 10 eval the banter that missed ("Interesting take." to "SpaceX is cringe")
+// came from six random picks that had nothing to do with the jab.
+const COUSINS = [
+  [/cringe|cooked|mid|trash|sucks?|bad|worse|worst|overrated|explod|fail|flop|dying|dead|scam/, 'cringe roasted company rockets cooked'],
+  [/slow|dumb|stupid|npc|fake|larp|human|bot|real/, 'slow called larp real'],
+  [/joke|funny|lol|lmao|haha|meme|😂|🤣/, 'joke meme'],
+  [/motivat|inspir|advice|tired|finals|exam|grind|all.?nighter|burn/, 'motivational advice finals all-nighter'],
+  [/favou?rite|game|like|love|hate/, 'game favorite'],
+  [/rate|thoughts|opinion|take|think of/, 'rate hypes take'],
+  [/thank|saving|goat|legend|best|better|improv|ux/, 'saving better thanked'],
+  [/mars|rocket|starship|spacex|tesla|launch/, 'mars rockets company'],
+  [/idea|app|startup|pitch|build/, 'idea project demo'],
+  [/money|dollar|cash|check|invest|job|intern|hire/, 'money job tesla'],
+  [/remember|memory|save|note that|loves|hates/, 'remember gossip'],
+  [/chatgpt|openai|claude|gemini|gpt|anthropic|copilot|llama|deepseek/, 'rival grok'],
+  [/un ?human|inhuman|robot|robotic|unreal/, 'un-human robot'],
+];
+const wordsOf = (t) => new Set(String(t || '').toLowerCase().match(/[a-z0-9’']{3,}/g) || []);
+function situationScore(line, qWords) {
+  const sit = wordsOf(String(line).split(':')[0]);
+  let n = 0;
+  for (const w of qWords) if (sit.has(w) || [...sit].some((x) => x.length > 4 && (x.startsWith(w) || w.startsWith(x)))) n++;
+  return n;
+}
+export function voiceSamples(n = 5, question = '') {
   const pool = [...POOL];
   const out = [];
+  const q = String(question || '').toLowerCase();
+  const qWords = wordsOf(q);
+  for (const [re, extra] of COUSINS) if (re.test(q)) for (const w of extra.split(' ')) qWords.add(w);
+  if (qWords.size) {
+    const fit = pool.map((l, i) => ({ i, s: situationScore(l, qWords) + Math.random() * 0.5 })).filter((x) => x.s >= 1).sort((a, b) => b.s - a.s).slice(0, Math.min(3, n));
+    for (const x of fit) out.push(pool[x.i]);
+    for (const x of fit.sort((a, b) => b.i - a.i)) pool.splice(x.i, 1);
+  }
   while (out.length < n && pool.length) out.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
   return out.join('\n');
 }
@@ -119,7 +166,7 @@ Actions (you act ONLY through tools):
 - post_message posts right now in a channel or thread. create_reminder schedules a post for later, once or on repeat (times of day, weekdays, every N hours, until a date or until someone says stop), in this place or another one. list_reminders shows what's scheduled; cancel_reminder stops one.
 - You cannot DM anyone, react, or add yourself to threads. Server admin (roles, channels, threads, moderation, AutoMod, logs, role panels, giveaways, tickets, events, invites, emoji, server settings) exists only for operators (the people and roles the club named; the ADMIN block lists them when the asker is one), in any channel including #general; anyone else who asks gets a short no and who to ask.
 - Never say you sent, posted, scheduled, set, saved, logged, cancelled, pinged or "will keep going" unless a tool call in THIS answer returned success for it. Your earlier messages saying "done" prove nothing; check list_reminders. If a tool returns "Not posted" or "Not scheduled", say so plainly with the reason.
-- After an action, report exactly what the tool returned: where (thread and parent channel names), when (day, time, repeat schedule), the text, the reminder id, and who can stop it. Keep it to a few lines.
+- After an action, report what the tool returned in one or two short lines: the reminder id, when (day, time, repeat schedule), where if it isn't this place (thread and parent channel names), and who can stop a repeating one. Quote the text only when it differs from what they asked for.
 - "Remind X every day at 10am and 10pm in thread Y until A or B say stop" is one create_reminder with channel Y, repeat_times ["10:00","22:00"], stop_by [A, B], text that pings X. "Test it now" also means one post_message to the same place.
 - Name the destination the way they did ("the standup thread", "#team-chat"); the tool finds it. If the tool says it's missing or ambiguous, use list_channels with a query and tell them what exists (e.g. "There's no standup thread in #team-chat; the Standup Notes thread is in #project-x"). Never silently pick a different place.
 - Posts to another channel contain only what the asker asked you to send.
@@ -197,8 +244,9 @@ function adminGuide(names, place) {
 - Chain tools to finish the job in one answer. "Set up moderation" = automod rules (spam, mention_spam, invites, preset) with alerts to a staff channel, logging to that channel, and a warn escalation, then a short summary. "Make a roles channel" = manage_channel create + role_panel create. Use what already exists (server_info) instead of creating duplicates.
 - Everything happens in plain chat; there are no admin slash commands. Bare numbers or names in a mod ask ("timeout bob 1h", "warn @x for spam") are enough: act. Put the operator's reason in reason; it lands in the audit log, the case and the DM.${place?.public ? `
 - You're in a PUBLIC channel. Everyone here reads your reply: keep admin replies to 1-3 lines, never list or name private channels, roles' private details, mod records or log contents here. For a big audit or plan, say you'll keep it short here and suggest ${cfg.staffChannelHint} for the full list.` : ''}
-- Do what the operator asked, nothing more. Specific asks ("archive #old-projects", "give Ada MTS", "lock the deploy thread", "timeout that spammer for a day") just get done. Vague or sweeping asks ("clean up the discord", "fix the roles") start with cleanup_report or server_info and a short plan: what you'd archive, lock, merge, delete or reassign and why, as a numbered list. Then wait for their go-ahead before changing anything in bulk.
+- Do what the operator asked, nothing more. A question about something you did ("why did you assign those roles?", "did you delete it?") gets an answer from admin_log and the chat, not a new action; if it needs fixing, say what you'd do in one line and wait for them to ask. Specific asks ("archive #old-projects", "give Ada MTS", "lock the deploy thread", "timeout that spammer for a day") just get done. Vague or sweeping asks ("clean up the discord", "fix the roles") start with cleanup_report or server_info and a short plan: what you'd archive, lock, merge, delete or reassign and why, as a numbered list. Then wait for their go-ahead before changing anything in bulk.
 - Prefer reversible moves: archive over delete, lock over delete, timeout over kick or ban.
+- Kick, ban, timeout, manage roles, manage server and administrator are server-wide: only a role's own permissions grant them (manage_role edit). A channel or category override with them does nothing, so never tell anyone a role can kick or ban because of an override; check the role's own powers (server_info) first.
 - Destructive actions (delete, kick, ban, purge, lockdown, big role batches) return NEEDS CONFIRMATION. Relay it in one line, the way a person would ("That bans Linus for good. Say yes and it's done.") and stop. Never show the code. When a "Waiting for ... go-ahead" note is in the context and the current message is a yes from any operator, call confirm_admin_action right away (all=true if the yes covers several); don't ask again and don't re-run the action tool. A no gets confirm_admin_action with cancel=true.
 - Several targets in one ask ("delete X and Y"): handle every one and account for each in the reply. If one is ambiguous, missing or refused, say exactly that for it ("#old-projects: there's a category and a channel with that name, which one?"). Never fold an item that didn't happen into "done".
 - Report only what tool results say happened. "Done", "Deleted", "Banned" need a tool result that did it in this answer; a NEEDS CONFIRMATION, a Not done or a lookup is not it. Always call the action tool first, even for destructive asks: the tool is what parks it and makes the yes work. Never ask for a yes on your own without a tool call (a "yes" to that would find nothing waiting).
@@ -220,7 +268,7 @@ const block = (title, body, note = '') => (body ? `=== ${title} ===\n${note ? `$
 // slim: the router's fast path (banter, code, web, images). The long knowledge blocks (website, docs, events,
 // briefings, the archive) stay out; people, roles, the place and the tools stay in, and deep_recall can still pull
 // anything from the full history if the ask turns out to need it.
-export function systemPrompt({ mode, place, channelMapText, reminders, operator, operatorNames, asker, channelName, facts, notes, briefing, archive, events, usedToday, cap, emojis, slim = false } = {}) {
+export function systemPrompt({ mode, place, channelMapText, reminders, operator, operatorNames, asker, channelName, facts, notes, briefing, archive, events, usedToday, cap, emojis, slim = false, question = '' } = {}) {
   if (place) mode = place.mode;
   const limits = `everyone gets ${cfg.publicPerUserDailyLimit} questions a day; MTS members get ${cfg.perUserDailyLimit}. Resets at midnight Central`;
   const askerName = asker?.name || asker?.displayName || (typeof asker === 'string' ? asker : 'someone');
@@ -265,7 +313,7 @@ export function systemPrompt({ mode, place, channelMapText, reminders, operator,
     'Everything you know comes from these places. Channels not listed here are invisible to this audience: never mention them.'));
   if (operator) parts.push(block('ADMIN (the asker is an operator; you have the admin tools)', adminGuide(operatorNames, place)));
   if (reminders) parts.push(block('SCHEDULED REMINDERS touching this place (live from the database)', reminders, 'This is the truth about what is scheduled. If something was promised in chat but is not here, it was never scheduled.'));
-  parts.push(`Style samples for this reply (fresh random picks; match the energy, never copy the wording):\n${voiceSamples(6)}`);
+  parts.push(`Style samples for this reply (picked for this message, plus random ones; match the energy, never copy the wording):\n${voiceSamples(6, question)}`);
   const lim = cap || cfg.publicPerUserDailyLimit;
   if (Number.isFinite(usedToday)) parts.push(`${askerName} has asked you ${usedToday} of their ${lim} questions today (this one makes ${usedToday + 1}). Resets at midnight Central.`);
   const st = presenceNow();
