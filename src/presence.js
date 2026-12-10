@@ -22,14 +22,19 @@ db.exec(`CREATE TABLE IF NOT EXISTS announce_parsed (message_id TEXT PRIMARY KEY
 // v2: the first parser ran with a token budget too small for Grok and recorded empty results; read them again.
 if (getSetting('announce_parse_v') !== '2') { db.exec('DELETE FROM announce_parsed; DELETE FROM announced_events;'); setSetting('announce_parse_v', '2'); }
 try { db.exec('ALTER TABLE x_posts ADD COLUMN reply_to TEXT'); } catch {}
-// v3 rules (9+ characters without spaces, reposts shown, no topic filter, no replies): judge every stored post again.
-if (getSetting('x_rule_v') !== '3') { db.exec('DELETE FROM x_posts'); setSetting('x_rule_v', '3'); }
-// v4: only his own posts. Reposts and every reply (even to himself) are out.
-if (getSetting('x_rule_v') !== '4') {
+// Rule versions only ever move forward. (The first version compared with !==, so every start re-ran the v3 wipe:
+// each restart and each dry-run process deleted the stored posts and the status fell back to an older one.)
+//   v3: 9+ characters without spaces, no topic filter. Re-judge everything.
+//   v4: only his own posts; reposts and every reply (even to himself) are out.
+function migrateXPosts() {
+  const v = Number(getSetting('x_rule_v')) || 0;
+  if (v >= 4) return;
+  if (v < 3) db.exec('DELETE FROM x_posts');
   db.exec("UPDATE x_posts SET verdict = 'skip', why = 'repost of @' || author WHERE verdict = 'keep' AND author IS NOT NULL AND author <> 'elonmusk'");
   db.exec("UPDATE x_posts SET verdict = 'skip', why = 'reply to @' || reply_to WHERE verdict = 'keep' AND reply_to IS NOT NULL");
   setSetting('x_rule_v', '4');
 }
+migrateXPosts();
 
 const HANDLE = 'elonmusk';
 const XTRACKER = `https://xtracker.polymarket.com/api/users/${HANDLE}/posts?platform=X`;
@@ -304,4 +309,4 @@ export function startPresence(client) {
   setTimeout(() => { const g = guild(); if (g) backfillAnnouncements(g).catch((e) => console.warn('[presence] backfill:', e.message)); }, 20_000);
 }
 
-export const _test = { announced: announcedEvents, pollPosts, lookupPost, parseAnnouncement, eventTemplate, statusFromPost };
+export const _test = { announced: announcedEvents, pollPosts, lookupPost, parseAnnouncement, eventTemplate, statusFromPost, migrateXPosts };

@@ -59,3 +59,20 @@ test('polling keeps only his own posts, any topic, and skips reposts, replies an
   assert.equal(p.id, '2000000000000000004', 'the newest of his own posts');
   assert.equal(_test.statusFromPost(p), 'Starship flies again');
 });
+
+test('rule migrations run once: a restart never wipes stored posts', () => {
+  const { getSetting } = { getSetting: (k) => q('SELECT value FROM settings WHERE key = ?').get(k)?.value };
+  assert.equal(getSetting('x_rule_v'), '4');
+  q("INSERT OR REPLACE INTO x_posts (id, created_at, text, words, author, verdict, why, checked_at) VALUES ('3000000000000000001', ?, 'Neuralink documentary by Ashlee Vance', 5, 'elonmusk', 'keep', 'own post', 0)").run(Date.now());
+  const before = q('SELECT count(*) n FROM x_posts').get().n;
+  _test.migrateXPosts(); _test.migrateXPosts();
+  assert.equal(q('SELECT count(*) n FROM x_posts').get().n, before);
+  assert.equal(q("SELECT verdict FROM x_posts WHERE id = '3000000000000000001'").get().verdict, 'keep');
+});
+
+test('club-structure questions get the restructure note', async () => {
+  const { STRUCTURE_Q } = await import('../src/answer.js');
+  for (const qq of ['what changes for me if im just a member', 'will the member role be dicuss next semester ?', 'will there be a public server or the server is reserve only those goes through the applicaton process', 'how many people estimate for each role', 'whats an fde', 'who is the vp of operations', 'can i still join'])
+    assert.ok(STRUCTURE_Q.test(qq), qq);
+  for (const qq of ['tell me a joke', 'what is 2+2', 'roast lx']) assert.ok(!STRUCTURE_Q.test(qq), qq);
+});
