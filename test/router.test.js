@@ -102,3 +102,14 @@ test('news about outside companies goes to the web, even with history words', ()
   assert.notEqual(routeAsk('did we ship the openai integration this week', { place: mts }).kind, 'web', 'our own work stays on the history path');
   assert.equal(routeAsk('space x is a cringe company', { place: pub }).kind, 'banter');
 });
+
+test('outside news stays on the fast path in internal places', () => {
+  const exec = { public: false, kind: 'exec' };
+  const a = routeAsk('any xai news this week', { place: exec });
+  assert.equal(a.kind, 'web');
+  assert.equal(a.slim, true, 'time words alone do not load the archive');
+  const b = routeAsk('did someone post the openai news this week', { place: exec });
+  assert.equal(b.slim, false, 'a question about what people posted keeps the full prompt');
+  const c = routeAsk('what did anthropic announce that our team should care about', { place: exec });
+  assert.equal(c.slim, false, 'our own work keeps the full prompt');
+});

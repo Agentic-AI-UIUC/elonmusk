@@ -65,6 +65,7 @@ const TASK = /\b(?:remind(?:er)?s?|schedul\w*|nag|every (?:day|morning|night|wee
 
 const WEB = /https?:\/\/(?!(?:ptb\.|canary\.)?discord(?:app)?\.com)|\b(?:latest|news|today'?s|this morning|right now|currently|current (?:price|version|ceo|state)|stock|share price|price of|market cap|score|standings|weather|released?|launch(?:ed|es)?|announced?|just dropped|new model|benchmark|leaderboard|trending|search (?:the )?(?:web|internet)|google it|look (?:it )?up|on (?:x|twitter|hacker news|arxiv|reddit)|paper on|papers on|arxiv)\b/i;
 const NEWSY = /\b(?:this (?:week|month|year|morning)|today|tonight|yesterday|recently|lately|so far|yet|fl(?:y|ew|own|ying|ights?)|launch\w*|ship(?:ped|s)?|drop(?:ped|s)?|release\w*|announce\w*|unveil\w*|went public|ipo|earnings|price|stock)\b/i;
+const NEWS_WORDS = /\b(?:this week|tonight|yesterday|last (?:week|night|month)|announc\w*|update|status|shipped|built|plan(?:ned)?)\b/gi;
 const OURS = /\b(?:we|we're|our|ours|us|club|server|channel|thread|chat|here|mts|fdes?|board|exec)\b/i;
 const EXTERNAL = /\b(?:openai|anthropic|claude|gpt|chatgpt|gemini|grok|xai|x\.ai|meta|llama|deepseek|mistral|nvidia|tesla|spacex|starship|neuralink|apple|google|microsoft|amazon|aws|bedrock|elevenlabs|replit|lovable|cursor|uiuc|illinois|nasa|bitcoin|crypto|ai|model|llm)\b/i;
 
@@ -122,7 +123,10 @@ export function routeAsk(question, { images = 0, operator = false, adminAsk = fa
   // In MTS and exec, accuracy beats speed: every knowledge answer gets the fact-check.
   if (internal && ['lookup', 'recall', 'research', 'general'].includes(r.kind)) { r.verify = true; r.why += ', internal'; }
   // Internal channels: people ask about the team in shorthand, so server words keep the full prompt.
-  if (internal && r.slim && r.kind !== 'banter' && r.kind !== 'code' && SERVERISH.test(t)) { r.slim = false; r.verify = true; r.why += ', internal + server words'; }
+  // Time and news words ("this week", "announced") alone don't make news about an outside company a server
+  // question: "any xai news this week" in exec loaded the full archive and took 40 s and $0.77 (live test, Dec 10).
+  const newsOnly = r.kind === 'web' && EXTERNAL.test(t) && !OURS.test(t) && !SERVERISH.test(t.replace(NEWS_WORDS, ' '));
+  if (internal && r.slim && r.kind !== 'banter' && r.kind !== 'code' && SERVERISH.test(t) && !newsOnly) { r.slim = false; r.verify = true; r.why += ', internal + server words'; }
   // An image that's about the server (a screenshot of a thread, "who is this") gets the full prompt and the check.
   if (r.kind === 'image' && (VAGUE.test(t) || SERVERISH.test(t))) { r.slim = false; r.verify = true; }
   if (!cfg.recall?.enabled) r.recall = false;
