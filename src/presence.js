@@ -6,11 +6,11 @@ import { localParts, localMidnight, truncate } from './util.js';
 import { everyoneCanRead } from './place.js';
 
 // The bot's Discord status ("note"):
-//   - normally: Elon's most recent real X post with at least 10 characters (spaces count), his own words (not a repost),
-//     and club-appropriate
+//   - normally: Elon's most recent X post (his own or a repost, no topic filter) with at least 9 characters not counting
+//     spaces; replies to other accounts never show
 //   - from 24 h before a public club event until it starts: a fun line about that event; posts resume at start time
 // Posts come from Polymarket's XTracker (public, keyless, imports within ~5 min); each candidate is checked against
-// X's embed endpoint for the real author, so reposts of other people never show up.
+// X's embed endpoint for the real author (a repost shows as "RT @author: ...") and whether it's a reply.
 
 db.exec(`CREATE TABLE IF NOT EXISTS x_posts (
   id TEXT PRIMARY KEY, created_at INTEGER, text TEXT, words INTEGER, author TEXT, verdict TEXT, why TEXT, checked_at INTEGER
@@ -21,11 +21,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS announced_events (
 db.exec(`CREATE TABLE IF NOT EXISTS announce_parsed (message_id TEXT PRIMARY KEY, hash TEXT, parsed_at INTEGER, result TEXT)`);
 // v2: the first parser ran with a token budget too small for Grok and recorded empty results; read them again.
 if (getSetting('announce_parse_v') !== '2') { db.exec('DELETE FROM announce_parsed; DELETE FROM announced_events;'); setSetting('announce_parse_v', '2'); }
-// v2 length rule (10+ characters instead of 2+ words): posts skipped for length or by the Ashlee Vance false positive get checked again.
-if (getSetting('x_rule_v') !== '2') {
-  db.exec("DELETE FROM x_posts WHERE verdict = 'skip' AND ((why LIKE '% word(s)' OR why = 'under 2 words') OR (why = 'off-limits topic' AND lower(text) LIKE '%ashlee vance%'))");
-  setSetting('x_rule_v', '2');
-}
+try { db.exec('ALTER TABLE x_posts ADD COLUMN reply_to TEXT'); } catch {}
+// v3 rules (9+ characters without spaces, reposts shown, no topic filter, no replies): judge every stored post again.
+if (getSetting('x_rule_v') !== '3') { db.exec('DELETE FROM x_posts'); setSetting('x_rule_v', '3'); }
 
 const HANDLE = 'elonmusk';
 const XTRACKER = `https://xtracker.polymarket.com/api/users/${HANDLE}/posts?platform=X`;
@@ -35,7 +33,7 @@ const TICK_MS = 60_000;
 const EVENT_LEAD_MS = 24 * 3600_000;
 const MAX_STATUS = 128; // Discord's custom status limit
 const DEFAULT_STATUS = '@ me in #general';
-export const MIN_CHARS = 10; // shortest post that can become the status, counted on the text as shown, spaces included
+export const MIN_CHARS = 9; // shortest post that can become the status, counted on the text as shown, spaces not counted
 
 // ---------- text helpers ----------
 
@@ -49,13 +47,10 @@ export function cleanPost(raw) {
     .trim();
 }
 export const wordCount = (s) => (String(s).match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) || []).length;
-// Characters as a person counts them: an emoji or accented letter is one, spaces count.
+// Characters as a person counts them (an emoji or accented letter is one), leaving out spaces.
 const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
-export const charCount = (s) => [...graphemes.segment(String(s))].length;
+export const charCount = (s) => [...graphemes.segment(String(s).replace(/\s+/g, ''))].length;
 export const longEnough = (s) => charCount(s) >= MIN_CHARS;
-
-// Obvious no-go topics for a student club's bot status (the LLM check below catches the subtler ones).
-const HARD_SKIP = /\b(trump|biden|harris|obama|(?<!ashlee )vance|newsom|democrat\w*|republican\w*|gop|maga|liberal\w*|leftist\w*|left-wing|right-wing|conservative\w*|election\w*|vot(e|es|ed|ing|ers?)|ballot\w*|congress\w*|senat\w*|governor|president\w*|white house|doge|immigra\w*|illegals?|border|deport\w*|racis\w*|racial\w*|supremac\w*|dei|woke|blm|antifa|nazi\w*|fascis\w*|communis\w*|socialis\w*|marxis\w*|israel\w*|gaza|palestin\w*|hamas|ukrain\w*|russia\w*|putin|iran\w*|war|wars|genocide|murder\w*|kill\w*|shot|shoot\w*|stab\w*|rape\w*|crime\w*|criminal\w*|police|cops?|prison\w*|jail\w*|terror\w*|abortion\w*|gender|trans|transgender|pronouns?|islam\w*|muslim\w*|christian\w*|jew\w*|legacy media|mainstream media|propaganda|soros|epstein|lawfare|judge|court|tariff\w*|government|federal|fbi|cia|usaid|nigga\w*|fuck\w*|shit\w*|bitch\w*|retard\w*|porn\w*|sex\w*)\b/i;
 
 // ---------- X posts ----------
 
@@ -79,65 +74,40 @@ async function lookupPost(id) {
   return { author: String(j?.user?.screen_name || '').toLowerCase(), text: j?.note_tweet?.text || j?.text || '', replyTo: j?.in_reply_to_screen_name || null };
 }
 
-// One LLM pass over new candidates: is this fine as a fun status for a university AI club's server?
-async function judge(cands) {
-  if (!cands.length) return new Map();
-  const list = cands.map((c, i) => `${i + 1}. ${c.text}`).join('\n');
-  const { text } = await complete({
-    system: `You screen Elon Musk's real X posts before one is shown as the Discord status of a bot that plays Elon in a university AI club's server (students, mixed views). For each numbered post answer keep or skip.
-skip: anything political or about politicians, parties, governments, elections, policy, immigration, race, religion, gender, crime, violence, death, war, tragedies, lawsuits, media feuds; insults or dunking on people or groups; sexual or crude content; anything that reads as an endorsement of a side; anything that could upset or exclude a group of students; posts that are only an emoji or a URL.
-keep: tech, AI, Grok, X features, rockets, SpaceX, Starship, Mars, Tesla, cars, robots, Neuralink, science, engineering, building things, work ethic, memes, jokes, holidays, wholesome or optimistic lines, short reactions that are harmless on their own.
-When unsure, skip. Reply with JSON only: {"verdicts":[{"n":1,"keep":true,"why":"3-6 words"}, ...]}`,
-    user: list,
-    maxTokens: 4000, // Grok reasons first; small budgets come back empty
-  });
-  const m = text.match(/\{[\s\S]*\}/);
-  const out = new Map();
-  if (!m) throw new Error('judge returned no JSON');
-  for (const v of JSON.parse(m[0]).verdicts || []) { const c = cands[(+v.n || 0) - 1]; if (c) out.set(c.id, { keep: !!v.keep, why: truncate(String(v.why || ''), 80) }); }
-  return out;
-}
-
 let lastPoll = 0, pollErrors = 0;
 async function pollPosts() {
   const posts = await fetchRecentPosts();
-  const fresh = posts.filter((p) => !q('SELECT 1 FROM x_posts WHERE id = ? AND verdict IN (\'keep\', \'skip\')').get(p.id));
-  const cands = [];
+  const fresh = posts.filter((p) => !q("SELECT 1 FROM x_posts WHERE id = ? AND verdict IN ('keep', 'skip')").get(p.id));
   for (const p of fresh.sort((a, b) => b.created - a.created).slice(0, 25)) {
-    const text = cleanPost(p.raw);
-    const save = (verdict, why, author = null, t = text) => q(`INSERT INTO x_posts (id, created_at, text, words, author, verdict, why, checked_at) VALUES (?,?,?,?,?,?,?,?)
-      ON CONFLICT(id) DO UPDATE SET text = excluded.text, words = excluded.words, author = COALESCE(excluded.author, x_posts.author), verdict = excluded.verdict, why = excluded.why, checked_at = excluded.checked_at`)
-      .run(p.id, p.created, t, wordCount(t), author, verdict, why, Date.now());
-    if (/^RT @/i.test(p.raw)) { save('skip', 'repost'); continue; }
-    if (!longEnough(text)) { save('skip', `${charCount(text)} chars`); continue; }
-    if (HARD_SKIP.test(text)) { save('skip', 'off-limits topic'); continue; }
+    const rt = p.raw.match(/^RT @(\w{1,15}):\s*/i);
+    const text = cleanPost(rt ? p.raw.slice(rt[0].length) : p.raw);
+    const save = (verdict, why, author = rt ? rt[1].toLowerCase() : null, t = text, replyTo = null) => q(`INSERT INTO x_posts (id, created_at, text, words, author, verdict, why, checked_at, reply_to) VALUES (?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET text = excluded.text, words = excluded.words, author = COALESCE(excluded.author, x_posts.author), verdict = excluded.verdict, why = excluded.why, checked_at = excluded.checked_at, reply_to = excluded.reply_to`)
+      .run(p.id, p.created, t, wordCount(t), author, verdict, why, Date.now(), replyTo);
+    if (!longEnough(text)) { save('skip', `${charCount(text)} chars without spaces`); continue; }
     let info;
     try { info = await lookupPost(p.id); } catch (e) { save('pending', `lookup failed: ${e.message}`); continue; }
     if (info.missing) { save('skip', 'deleted or unavailable'); continue; }
-    if (info.author && info.author !== HANDLE) { save('skip', `repost of @${info.author}`, info.author); continue; }
+    const author = info.author || (rt ? rt[1].toLowerCase() : HANDLE);
+    const replyTo = info.replyTo ? String(info.replyTo).toLowerCase() : null;
+    // Replies to other accounts never show; a reply to the author's own post is a thread and counts as a post.
+    if (replyTo && replyTo !== author) { save('skip', `reply to @${replyTo}`, author, text, replyTo); continue; }
     const t2 = cleanPost(info.text) || text;
-    if (!longEnough(t2)) { save('skip', `${charCount(t2)} chars`, info.author, t2); continue; }
-    if (HARD_SKIP.test(t2)) { save('skip', 'off-limits topic', info.author, t2); continue; }
-    save('pending', 'awaiting content check', info.author, t2);
-    cands.push({ id: p.id, text: t2 });
-  }
-  if (cands.length) {
-    const verdicts = await judge(cands);
-    for (const c of cands) {
-      const v = verdicts.get(c.id);
-      if (v) q('UPDATE x_posts SET verdict = ?, why = ?, checked_at = ? WHERE id = ?').run(v.keep ? 'keep' : 'skip', v.why, Date.now(), c.id);
-    }
+    if (!longEnough(t2)) { save('skip', `${charCount(t2)} chars without spaces`, author, t2, replyTo); continue; }
+    save('keep', author === HANDLE ? 'own post' : `repost of @${author}`, author, t2, replyTo);
+    await new Promise((r) => setTimeout(r, 300)); // go easy on X's embed endpoint
   }
 }
 
-// Newest kept post that's long enough (older keeps were judged under the old 2-word rule, so check length here too).
+// Newest kept post that's long enough.
 export function latestPost() {
-  return q("SELECT id, created_at, text FROM x_posts WHERE verdict = 'keep' ORDER BY created_at DESC LIMIT 50").all().find((p) => longEnough(p.text)) || null;
+  return q("SELECT id, created_at, text, author FROM x_posts WHERE verdict = 'keep' ORDER BY created_at DESC LIMIT 50").all().find((p) => longEnough(p.text)) || null;
 }
 
+const repostOf = (p) => (p?.author && p.author !== HANDLE ? p.author : null);
 function statusFromPost(p) {
   if (!p) return null;
-  const t = p.text.replace(/\s+/g, ' ').trim();
+  const t = `${repostOf(p) ? `RT @${repostOf(p)}: ` : ''}${p.text}`.replace(/\s+/g, ' ').trim();
   if (t.length <= MAX_STATUS) return t;
   const cut = t.slice(0, MAX_STATUS - 1);
   return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), 60)).replace(/[\s,;:.-]+$/, '')}…`;
@@ -294,7 +264,7 @@ export async function desiredStatus(guild, now = Date.now()) {
   const ev = await nextPublicEvent(guild, now).catch(() => null);
   if (ev) return { state: (await eventTemplate(ev)).replace('{when}', whenText(ev.start, ev.timeKnown, now)), source: 'event', event: ev.name, eventStart: ev.start };
   const p = latestPost();
-  if (p) return { state: statusFromPost(p), source: 'x', postId: p.id, postedAt: p.created_at };
+  if (p) return { state: statusFromPost(p), source: 'x', postId: p.id, postedAt: p.created_at, repostOf: repostOf(p) };
   return { state: DEFAULT_STATUS, source: 'default' };
 }
 
@@ -327,4 +297,4 @@ export function startPresence(client) {
   setTimeout(() => { const g = guild(); if (g) backfillAnnouncements(g).catch((e) => console.warn('[presence] backfill:', e.message)); }, 20_000);
 }
 
-export const _test = { announced: announcedEvents, pollPosts, judge, lookupPost, parseAnnouncement, eventTemplate, statusFromPost, HARD_SKIP };
+export const _test = { announced: announcedEvents, pollPosts, lookupPost, parseAnnouncement, eventTemplate, statusFromPost };

@@ -255,7 +255,9 @@ export function systemPrompt({ mode, place, channelMapText, reminders, operator,
   const st = presenceNow();
   if (st?.state && st.source !== 'default') parts.push(st.source === 'event'
     ? `Your Discord status right now (a teaser you wrote for the next public club event, ${st.event}, starting ${fmtTime(st.eventStart)}): "${st.state}". If asked, you're hyped for it.`
-    : `Your Discord status right now is one of your own real X posts (${fmtTime(st.postedAt)}): "${st.state}". If someone asks about it, own it in character.`);
+    : st.repostOf
+      ? `Your Discord status right now is a post by @${st.repostOf} that you reposted on X (${fmtTime(st.postedAt)}): "${st.state}". If someone asks about it, own the repost in character.`
+      : `Your Discord status right now is one of your own real X posts (${fmtTime(st.postedAt)}): "${st.state}". If someone asks about it, own it in character.`);
   parts.push(`Current date and time: ${nowString()} (${cfg.tz}). Compute relative dates ("tomorrow", "Saturday") from this.
 You are answering ${askerName}${askerId ? ` (<@${askerId}>)` : ''}${askerRoles.length ? `, roles: ${askerRoles.join(', ')}` : ''}, in ${where}.`);
   return parts.filter(Boolean).join('\n\n');

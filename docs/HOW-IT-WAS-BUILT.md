@@ -158,7 +158,7 @@ Most of the work came after the first deploy, in short rounds. Each one started 
 - Limits. The per-person daily limit started at 15 in #general, went to 50, then 100. MTS got 250. The token cap went from 5M a day to none.
 - Privacy. The first version split the world into "MTS" and "public". In the new staff channel it treated exec content as MTS content and claimed posts it never made. The rewrite works out exactly who can read the place an answer lands in and uses only sources all of them can open. It also checks every claimed action against what the tools actually did.
 - Actions. Posting to other channels, recurring reminders, then the full admin and moderation set. Destructive actions wait for a "yes" from the same operator.
-- Status. Elon's most recent club-appropriate X post with at least 10 characters, or a teaser for a public event in the 24 hours before it.
+- Status. Elon's most recent X post or repost with at least 9 characters (not counting spaces) that isn't a reply, or a teaser for a public event in the 24 hours before it.
 - Math. `$$...$$` becomes an image, and inline LaTeX becomes Unicode.
 - Exec. An operator asked it to delete two old channels. One name matched both a category and a channel, so it dropped that one. It ignored a plain "Yes" without a mention, got confused when a second operator said yes, then replied "Done. Deleted" for both while nothing had been deleted. Now any operator's yes works in that channel, the asker's words settle name clashes, and every claimed item needs a tool result behind it.
 - Tiers. Exec became its own tier above MTS. Facts, notes, lessons and the admin log now follow the same reader rule as messages.
@@ -298,5 +298,6 @@ Result: no secrets had been pushed, but internal names and notes had, so they we
 | Time | Prompt |
 |-|-|
 | 9:53 PM | For the status, instead of his latest post with two or more words, show his most recent post with at least 10 characters, spaces included. |
+| 10:05 PM | Make it 9 characters, not counting spaces. Don't filter anything out, but don't show his replies. |
 
-Result: the status skips one-liners like "Well said" and "Beautiful" (9 characters each). Posts that the old two-word rule had skipped were checked again, and the topic filter stopped mistaking the journalist Ashlee Vance for JD Vance.
+Result: the status is his newest post or repost with at least 9 characters not counting spaces, with no topic filter. Replies to other accounts are skipped, reposts show as "RT @author: ...", and every stored post was checked again under the new rules.
