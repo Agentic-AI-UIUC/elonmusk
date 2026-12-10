@@ -14,11 +14,15 @@ const ALSO_POST = new Set(['announce', 'giveaway', 'role_panel', 'tickets']);
 // Admin tools whose changes aren't written to admin_actions; their non-failing results still count.
 const UNRECORDED = new Set(['giveaway', 'tickets']);
 const ACTION_FAILED = /^(Not |Tool error|No pending|Empty note|Could not|NEEDS CONFIRMATION|No admin|Nothing|Undo of .* failed)/;
-const CLAIMS = [
+export const CLAIMS = [
   ['post', /\b(?:test(?: message)?|message|ping|post)s?\s+(?:is |was |has been |just )?(?:sent|posted|going out|dropped)|\b(?:sent|posted|dropped)\s+(?:it|a test|the test|a message|the message|a ping)\b|\bi(?:'ve| have| just)?\s+(?:sent|posted|pinged)\b|\btest sent\b|\bmessage sent\b/i],
   ['remind', /\b(?:reminders?|nags?|pings?)\s+(?:are |is |now |have been |has been )?(?:set|scheduled|live|queued|armed)\b|\bi(?:'ve| have| just)?\s+(?:scheduled|set up|queued)\b|\bscheduled (?:daily|for|at|every)\b|will keep (?:going|pinging|reminding|sending)/i],
   ['cancel', /\b(?:cancel+ed|stopped|turned off)\s+(?:it|the|reminder|#\d)|\breminders? (?:is |are )?(?:cancel+ed|stopped)\b/i],
   ['admin', /\b(?:done|all set|handled)\b[.!,:]?\s+(?:i\s+)?(?:archived|locked|renamed|deleted|banned|unbanned|kicked|warned|timed out|purged|removed|created|moved|muted)\b|\b(?:deleted|archived|banned|kicked|purged|locked|renamed)\s+(?:#|<#|@|both|all|the\b)|\bi(?:'ve| have| just)?\s+(?:archived|locked|renamed|deleted|banned|unbanned|kicked|warned|timed out|moved|created|gave|removed|purged|muted|disconnected|enabled|disabled|set up|cloned|started|ended|rerolled)\b|^\s*(?:archived|locked|renamed|deleted|banned|unbanned|kicked|warned|timed out|purged|backfilled|created|moved|muted|cloned|enabled|disabled)\b|\broles? (?:added|given|assigned|removed)\b|auto-?roles? (?:is |are )?(?:on|set|enabled|live)\b|\b(?:lockdown|automod|logging|starboard|giveaway|panel|rule|logs?) (?:is |are )?(?:now )?(?:on|live|active|set|enabled|up|running)\b|\b(?:server|channels?) (?:is |are )?(?:now )?locked\b/im],
+  // "Creating now, no assignments." with no tool called (Dec 9): a promise in the present tense counts as a claim.
+  // "Base role perms added: Kick, Ban..." with only server_info called (Dec 9): a permission change it never made.
+  ['admin', /\b(?:base |role(?:-level)? |channel |category )?(?:perms|permissions) (?:added|set|granted|updated|applied|removed|changed)\b|\b(?:added|granted|gave|set) (?:the )?(?:base |role(?:-level)? )?(?:perms|permissions)\b/im],
+  ['admin', /\b(?:creating|deleting|renaming|assigning|setting (?:it |them |those |these )?up|updating|adding|removing|archiving|locking|moving|recoloring|applying|granting)\b[^.\n]{0,40}\b(?:now|right now|rn)\b|\bon it now\b|\bdoing (?:it|that|them) now\b/im],
   ['note', /\blogged\b|\bbuffer updated\b|\bi(?:'ve| have)?\s+(?:saved|noted) (?:that|it)\b|^\s*noted\b/im],
 ];
 // Per item: "Deleted #a and #b" needs a tool result showing each of them done, not just one admin success.
@@ -36,6 +40,13 @@ export function unbackedTargets(out, trace) {
     }
   }
   return [...missing];
+}
+// "Roles are set up, none assigned to anyone yet" (Dec 9) while one of them was still on someone: a claim about who
+// holds a role needs a live list_members (or server_info) from this answer.
+export const ROLE_STATE = /\b(?:none|no ?one|nobody|not|zero)\b[^.\n]{0,40}\b(?:assigned|has|have|holds?|got|given)\b|\b(?:unassigned|assigned to (?:no ?one|nobody|anyone))\b|\b(?:still|now) (?:has|have|holds?)\b[^.\n]{0,30}\brole|\b(?:only|just) \S+ (?:has|holds) (?:the )?\S+/i;
+export function roleClaimUnchecked(out, trace, question = '') {
+  if (!out || !/\broles?\b|\bfde\b|\bvp\b/i.test(`${out} ${question}`) || !ROLE_STATE.test(out)) return false;
+  return !trace.some((t) => (t.name === 'manage_role' && /list_members/.test(JSON.stringify(t.args || {}))) || t.name === 'server_info' || t.name === 'member_info');
 }
 // "Ban that spammer? Reply confirm to do it." with no tool call: a confirm to that finds nothing waiting.
 export const ASKS_YES = /\b(?:yes\?|(?:say|reply|type|send)(?: with)? (?:yes|confirm|go)\b|give me a yes|confirm\?|confirm to (?:do|proceed|go|run)|good to go\?|yes to (?:delete|ban|kick|purge|proceed|do)|(?:want me to|should i|shall i) (?:delete|archive|ban|kick|remove|lock|purge|timeout|time out|wipe)\b|^(?:ban|kick|delete|purge|wipe|remove) [^?\n]{1,60}\?)/im;
@@ -131,6 +142,13 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
         claimRetry = true;
         messages.push({ role: 'assistant', content: m.content || out });
         messages.push({ role: 'user', content: `Check before sending: your reply says something happened to ${unbacked.join(', ')}, but no tool result in this answer shows that. For each item, report exactly what its tool result says (done, waiting for a yes, or which one did they mean). If it just needs the tool called again with a clearer target, call it now.` });
+        max = Math.max(max, round + 3);
+        continue;
+      }
+      if (out && !claimRetry && adminOk(ctx) && roleClaimUnchecked(out, trace, ctx.question)) {
+        claimRetry = true;
+        messages.push({ role: 'assistant', content: m.content || out });
+        messages.push({ role: 'user', content: 'Check before sending: your reply says who has (or doesn\'t have) a role, but you haven\'t looked in this answer. Call manage_role list_members for each role you mention, then report exactly what it shows. If someone still holds one you said nobody has, say so plainly.' });
         max = Math.max(max, round + 3);
         continue;
       }

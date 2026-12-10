@@ -2,6 +2,8 @@
 Description=Elon Musk Discord bot (Agentic AI @ UIUC)
 After=network-online.target
 Wants=network-online.target
+# Never give up restarting
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -13,7 +15,9 @@ EnvironmentFile=/opt/elon-musk-bot/secrets.env
 ExecStartPre=+/opt/elon-musk-bot/app/deploy/fetch-secrets.sh
 ExecStart=/usr/local/bin/node --disable-warning=ExperimentalWarning src/index.js
 Restart=always
-RestartSec=5
+RestartSec=3
+# A deploy's SIGTERM lets answers in flight finish (up to 50 s) before the new release starts
+TimeoutStopSec=75
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

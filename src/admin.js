@@ -18,13 +18,27 @@ db.exec(`CREATE TABLE IF NOT EXISTS admin_pending (
   code TEXT PRIMARY KEY, ts INTEGER, operator_id TEXT, answer_id TEXT, tool TEXT, args TEXT, summary TEXT, status TEXT
 )`);
 try { db.exec('ALTER TABLE admin_pending ADD COLUMN channel_id TEXT'); } catch { /* already there */ }
+try { db.exec('ALTER TABLE admin_actions ADD COLUMN answer_id TEXT'); } catch { /* already there */ }
 const CONFIRM_MS = 15 * 60_000;
 
 export const BOT_PERMISSIONS = '2842643328789751'; // what admin work needs (see docs/CONFIGURATION.md)
 export const authorizeUrl = () => `https://discord.com/oauth2/authorize?client_id=${cfg.appId}&scope=bot%20applications.commands&permissions=${BOT_PERMISSIONS}&guild_id=${cfg.guildId}&disable_guild_select=true`;
 
 const MAX_ACTIONS_PER_ANSWER = 30;
-const BULK_CONFIRM = 25; // role changes touching more members than this need confirmation
+const BULK_CONFIRM = 10; // role changes touching more members than this need confirmation
+
+// Did the asker's own message ask for this exact role change? It must name the role and every person (or the role
+// they come from, or "me"). On Dec 9 "help me update the roles" turned into 14 assignments nobody asked for.
+export function askNamesRoleChange(question, { role, targets, fromRole = null, askerId = null }) {
+  const raw = String(question || '');
+  const words = ` ${norm(raw).replace(/[^a-z0-9]+/g, ' ')} `;
+  const said = (name) => { const n = norm(name).replace(/[^a-z0-9]+/g, ' ').trim(); return n.length >= 2 && words.includes(` ${n} `); };
+  const roleSaid = raw.includes(`<@&${role.id}>`) || said(role.name);
+  if (!roleSaid) return false;
+  if (fromRole && (raw.includes(`<@&${fromRole.id}>`) || said(fromRole.name))) return true;
+  return targets.every((m) => raw.includes(`<@${m.id}>`) || raw.includes(`<@!${m.id}>`) || said(m.displayName) || said(m.user?.username)
+    || said(String(m.displayName || '').split(/[\s|(,]/)[0]) || said(m.user?.globalName) || (m.id === askerId && /\b(me|myself)\b/.test(words)));
+}
 
 // ---------- who may run admin tools ----------
 
@@ -67,8 +81,8 @@ export function label(c) {
 }
 
 export function record(ctx, tool, action, target, params, before, result, status = 'done') {
-  const r = q(`INSERT INTO admin_actions (ts, operator_id, operator_name, channel_id, tool, action, target, params, before, result, status) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(Date.now(), ctx.asker.id, ctx.asker.name, ctx.channelId, tool, action, String(target || ''), JSON.stringify(params || {}), before ? JSON.stringify(before) : null, truncate(String(result || ''), 1500), status);
+  const r = q(`INSERT INTO admin_actions (ts, operator_id, operator_name, channel_id, tool, action, target, params, before, result, status, answer_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(Date.now(), ctx.asker.id, ctx.asker.name, ctx.channelId, tool, action, String(target || ''), JSON.stringify(params || {}), before ? JSON.stringify(before) : null, truncate(String(result || ''), 1500), status, ctx.answerId || null);
   ctx.actions = [...(ctx.actions || []), `${tool}:${action}`];
   try { hooks.onRecord?.(ctx, { id: r.lastInsertRowid, tool, action, target: String(target || ''), params: params || {}, result: String(result || ''), status }); } catch (e) { console.warn('[admin] onRecord', e.message); }
   return r.lastInsertRowid;
@@ -168,9 +182,14 @@ export async function findMember(spec, ctx) {
 }
 
 // Roles the bot may hand out or take away: below its own top role, not managed, not admin-bearing.
+// Permissions that only exist server-wide (on roles), never in channel or category overrides.
+export const SERVER_ONLY_PERMS = new Set(['Administrator', 'KickMembers', 'BanMembers', 'ManageGuild', 'ViewAuditLog', 'ViewGuildInsights',
+  'ManageNicknames', 'ChangeNickname', 'ModerateMembers', 'ManageGuildExpressions', 'ManageEmojisAndStickers', 'CreateGuildExpressions', 'ViewCreatorMonetizationAnalytics']);
+
 export function roleBlocker(role, ctx) {
   if (!role) return 'no such role';
   if (role.id === ctx.guild.id) return '@everyone is not assignable';
+  if (role.managed && role.tags?.botId === me(ctx)?.id) return `"${role.name}" is my own role; Discord doesn't let me edit it. An admin changes it in Server Settings > Roles > ${role.name}, and drags it above any role I should manage`;
   if (role.managed) return `"${role.name}" is managed by an integration`;
   if (role.permissions.has(P.Administrator)) return `"${role.name}" has Administrator; change it in Server Settings yourself`;
   if (role.comparePositionTo(me(ctx).roles.highest) >= 0) return `"${role.name}" is above my highest role (drag "Elon Musk" above it in Server Settings > Roles)`;
@@ -230,7 +249,9 @@ export async function server_info(args, ctx) {
     for (const r of [...g.roles.cache.values()].sort((a, b) => b.position - a.position)) {
       if (r.id === g.id) continue;
       const blk = roleBlocker(r, ctx);
-      out.push(`- ${r.name} <${r.id}>: ${r.members.size} members${r.managed ? ', managed' : ''}${r.permissions.has(P.Administrator) ? ', Administrator' : ''}${r.hoist ? ', shown separately' : ''}${r.mentionable ? ', mentionable' : ''}${blk ? '' : ', I can assign it'}`);
+      const own = r.permissions.has(P.Administrator) ? 'Administrator' : r.permissions.toArray().filter((f) => PERM_NAMES[f] || SERVER_ONLY_PERMS.has(f)).join(', ');
+      const ms = [...r.members.values()].filter((m) => !m.user.bot);
+      out.push(`- ${r.name} <${r.id}>: ${ms.length} members${ms.length && ms.length <= 8 ? ` (${ms.map((m) => m.displayName).join(', ')})` : ''}, color ${r.color ? r.hexColor.toUpperCase() : 'none'}, role-level permissions: ${own || 'none of its own (only channel overrides)'}${r.managed ? ', managed' : ''}${r.hoist ? ', shown separately' : ''}${r.mentionable ? ', mentionable' : ''}${blk ? `; I can't edit or assign it: ${blk}` : ', I can assign it'}`);
     }
     const humans = [...g.members.cache.values()].filter((m) => !m.user.bot);
     const none = humans.filter((m) => m.roles.cache.size <= 1);
@@ -432,9 +453,15 @@ export async function manage_channel(args, ctx) {
       if (!who) return `Not done: say which role or member to ${action}.`;
       const flags = [].concat(args.permissions || ['view']).map((p) => ({ view: 'ViewChannel', read: 'ViewChannel', send: 'SendMessages', post: 'SendMessages', threads: 'SendMessagesInThreads', history: 'ReadMessageHistory', react: 'AddReactions', connect: 'Connect', speak: 'Speak' }[norm(p)] || p)).filter((p) => P[p] !== undefined);
       if (!flags.length) return 'Not done: permissions must be like view, send, threads, history, react, connect, speak.';
-      if (ctx.dryRun) return dry(`${action} ${flags.join(', ')} for ${who.name || who.displayName} in ${label(c)}`);
-      await c.permissionOverwrites.edit(who.id, Object.fromEntries(flags.map((f) => [f, action === 'allow'])), { reason });
-      return done(`${action === 'allow' ? 'Allowed' : 'Denied'} ${flags.join(', ')} for ${who.name || who.displayName} in ${label(c)}`);
+      // Kick, ban, timeout and the like are server-wide: a channel or category override with them does nothing
+      // (on Dec 9 it "gave" VPs kick/ban on the board / exec category and told the president they could now ban).
+      const serverOnly = flags.filter((f) => SERVER_ONLY_PERMS.has(f));
+      const chanFlags = flags.filter((f) => !SERVER_ONLY_PERMS.has(f));
+      const skipped = serverOnly.length ? ` Not applied: ${serverOnly.join(', ')} only work on the role itself (Server Settings > Roles), never on a channel or category, so this did not give anyone those.` : '';
+      if (!chanFlags.length) return `Not done: ${serverOnly.join(', ')} are server-wide permissions; a channel or category override can't grant them. They have to be set on the role itself in Server Settings > Roles.`;
+      if (ctx.dryRun) return dry(`${action} ${chanFlags.join(', ')} for ${who.name || who.displayName} in ${label(c)}`) + skipped;
+      await c.permissionOverwrites.edit(who.id, Object.fromEntries(chanFlags.map((f) => [f, action === 'allow'])), { reason });
+      return done(`${action === 'allow' ? 'Allowed' : 'Denied'} ${chanFlags.join(', ')} for ${who.name || who.displayName} in ${label(c)}`) + skipped;
     }
     case 'sync_permissions': {
       if (!c.parent) return 'Not done: it has no category to sync with.';
@@ -581,8 +608,10 @@ export async function manage_role(args, ctx) {
     targets = [...new Map(targets.filter((m) => !m.user.bot).map((m) => [m.id, m])).values()];
     targets = targets.filter((m) => (action === 'add' ? !m.roles.cache.has(role.id) : m.roles.cache.has(role.id)));
     if (!targets.length) return `Nothing to do: ${action === 'add' ? 'they already have' : "they don't have"} ${role.name}.`;
-    if (targets.length > BULK_CONFIRM || (action === 'remove' && role.id === cfg.mtsRoleId)) {
-      const wait = needConfirm(ctx, 'manage_role', args, `${action} role "${role.name}" ${action === 'add' ? 'to' : 'from'} ${targets.length} members (${targets.slice(0, 8).map((m) => m.displayName).join(', ')}${targets.length > 8 ? ', …' : ''})`);
+    const fromRole = args.from_role ? findRole(args.from_role, ctx) : null;
+    const asked = ctx.question == null || askNamesRoleChange(ctx.question, { role, targets, fromRole, askerId: ctx.asker?.id });
+    if (targets.length > BULK_CONFIRM || (action === 'remove' && role.id === cfg.mtsRoleId) || !asked) {
+      const wait = needConfirm(ctx, 'manage_role', args, `${action} role "${role.name}" ${action === 'add' ? 'to' : 'from'} ${targets.length} member${targets.length === 1 ? '' : 's'} (${targets.slice(0, 12).map((m) => m.displayName).join(', ')}${targets.length > 12 ? ', …' : ''})${asked ? '' : '. Their message did not name this role and these people, so show them exactly who gets what'}`);
       if (wait) return wait;
     }
     if (ctx.dryRun) return `[dry run] ${action === 'add' ? 'Gave' : 'Removed'} ${role.name} ${action === 'add' ? 'to' : 'from'} ${targets.length}: ${targets.slice(0, 15).map((m) => m.displayName).join(', ')}.`;
@@ -842,6 +871,18 @@ export async function admin_log(args, ctx) {
     return rows.map((r) => `#${r.id} ${fmtTime(r.ts, true)} ${r.operator_name}: ${r.tool}.${r.action} ${r.result ? `(${truncate(r.result, 140)})` : ''}${r.status !== 'done' ? ` [${r.status}]` : ''}${r.undone_at ? ' [undone]' : r.before ? ' [undoable]' : ''}`).join('\n');
   }
   if (action !== 'undo') return `Not done: unknown admin_log action "${action}".`;
+  // "Undo that": everything one ask did, newest first (a partial undo on Dec 9 left a role it had handed out).
+  if (args.batch) {
+    const r0 = q('SELECT * FROM admin_actions WHERE id = ?').get(+args.id);
+    if (!r0) return `No admin action #${args.id}.`;
+    const rows = r0.answer_id
+      ? q("SELECT id FROM admin_actions WHERE answer_id = ? AND undone_at IS NULL AND tool != 'admin_log' ORDER BY id DESC").all(r0.answer_id)
+      : q("SELECT id FROM admin_actions WHERE operator_id = ? AND channel_id = ? AND ABS(ts - ?) < 120000 AND undone_at IS NULL AND tool != 'admin_log' ORDER BY id DESC").all(r0.operator_id, r0.channel_id, r0.ts);
+    if (!rows.length) return `Nothing left to undo from the ask behind #${r0.id}.`;
+    const out = [];
+    for (const { id } of rows) out.push(await admin_log({ action: 'undo', id }, ctx));
+    return `Undo of the whole ask behind #${r0.id} (${rows.length} actions):\n${out.map((x) => `- ${x}`).join('\n')}`;
+  }
   const cap = countAction(ctx); if (cap) return cap;
   const r = q('SELECT * FROM admin_actions WHERE id = ?').get(+args.id);
   if (!r) return `No admin action #${args.id}.`;

@@ -1,6 +1,7 @@
 import { cfg } from './config.js';
 import { db, q } from './db.js';
 import { realNameFor, peopleAliases, allPeople, personById } from './people.js';
+import { liveGuild, internalChannelIds } from './place.js';
 
 // Live member + role roster (needs the Server Members intent). Stored in SQLite so the
 // prompt builder and the dry-run CLI can read it without a gateway connection.
@@ -13,6 +14,8 @@ CREATE TABLE IF NOT EXISTS roles (
   id TEXT PRIMARY KEY, name TEXT, position INTEGER, managed INTEGER, bot_role INTEGER, updated_at INTEGER
 );
 `);
+// Role color, so "what color is X" comes from Discord instead of the bot's own earlier messages (Dec 9).
+if (!db.prepare('PRAGMA table_info(roles)').all().some((c) => c.name === 'color')) db.exec('ALTER TABLE roles ADD COLUMN color INTEGER NOT NULL DEFAULT 0');
 
 const MAX_PINGS = 25; // tag everyone the answer names (a list of 11 MTS members pings all 11)
 
@@ -43,10 +46,10 @@ export function removeMember(id) { q('DELETE FROM members WHERE id = ?').run(id)
 export function refreshRoles(guild) {
   const now = Date.now();
   for (const r of guild.roles.cache.values()) {
-    q(`INSERT INTO roles (id, name, position, managed, bot_role, updated_at) VALUES (?,?,?,?,?,?)
+    q(`INSERT INTO roles (id, name, position, managed, bot_role, color, updated_at) VALUES (?,?,?,?,?,?,?)
        ON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position, managed = excluded.managed,
-         bot_role = excluded.bot_role, updated_at = excluded.updated_at`)
-      .run(r.id, r.name, r.position, r.managed ? 1 : 0, r.tags?.botId ? 1 : 0, now);
+         bot_role = excluded.bot_role, color = excluded.color, updated_at = excluded.updated_at`)
+      .run(r.id, r.name, r.position, r.managed ? 1 : 0, r.tags?.botId ? 1 : 0, r.color || 0, now);
   }
   q('DELETE FROM roles WHERE updated_at < ?').run(now);
 }
@@ -71,23 +74,28 @@ function allMembers() {
   return q('SELECT * FROM members').all().map((m) => ({ ...m, roleIds: JSON.parse(m.role_ids || '[]') }));
 }
 
-// Prompt block: every role (highest first) with its human holders, so the model knows titles.
+const hex = (c) => (c ? `#${Number(c).toString(16).padStart(6, '0').toUpperCase()}` : 'no color');
+
+// Prompt block: every role (highest first) with its color and human holders, so the model knows titles. Roles nobody
+// holds are listed too: on Dec 9 it said the brand-new FDE roles were "#5865F2" (its own earlier guess, never applied)
+// because empty roles and colors weren't in here at all.
 export function rosterBlock() {
-  const roles = q("SELECT * FROM roles WHERE id != ? AND bot_role = 0 ORDER BY position DESC").all(cfg.guildId);
+  const roles = q("SELECT * FROM roles WHERE id != ? AND bot_role = 0 AND managed = 0 ORDER BY position DESC").all(cfg.guildId);
   if (!roles.length) return '';
   const members = allMembers().filter((m) => !m.is_bot);
   const lines = [];
   for (const r of roles) {
     const holders = members.filter((m) => m.roleIds.includes(r.id));
-    if (!holders.length) continue;
-    if (holders.length <= 40) {
-      lines.push(`- ${r.name} (${holders.length}): ${holders.map((m) => { const rn = realNameFor(m.id); const h = cleanName(m.display_name) || m.display_name; return `@${h}${rn && rn.toLowerCase() !== h.toLowerCase() ? ` (${rn})` : ''}`; }).join(', ')}`);
+    const tag = `${r.name} [${hex(r.color)}]`;
+    if (!holders.length) lines.push(`- ${tag} (0): nobody holds it`);
+    else if (holders.length <= 40) {
+      lines.push(`- ${tag} (${holders.length}): ${holders.map((m) => { const rn = realNameFor(m.id); const h = cleanName(m.display_name) || m.display_name; return `@${h}${rn && rn.toLowerCase() !== h.toLowerCase() ? ` (${rn})` : ''}`; }).join(', ')}`);
     } else {
-      lines.push(`- ${r.name}: ${holders.length} members`);
+      lines.push(`- ${tag}: ${holders.length} members`);
     }
   }
   const total = members.length;
-  return `Server roles, live from Discord (highest first). This is the authority for titles like President or Founder, and for who is MTS:\n${lines.join('\n')}\nTotal human members: ${total}.`;
+  return `Server roles, live from Discord (highest first), with each role's color. This is the authority for titles like President or Founder, for who is MTS, and for role colors; anything said in chat about a role's color or holders (including your own earlier messages) is not:\n${lines.join('\n')}\nTotal human members: ${total}.`;
 }
 
 export function roleNamesFor(userId) {
@@ -112,14 +120,19 @@ const cleanName = (n) => String(n || '').replace(/\s*[|(\[].*$/, '').trim();
 
 // People whose plain names get auto-pinged: holders of any real role (not the catch-all member
 // role) and regular posters in the MTS channels. Everyone else only via explicit @Name.
-export function keyPeople(members) {
+export function keyPeople(members, internalIds = (() => { try { return internalChannelIds(liveGuild()); } catch { return null; } })()) {
   const roleCount = new Map();
   for (const m of members) for (const r of m.roleIds) roleCount.set(r, (roleCount.get(r) || 0) + 1);
   const special = new Set([...roleCount].filter(([, n]) => n <= 40).map(([r]) => r));
   let mtsAuthors = new Set();
   try {
+    // Internal channels from the live server (wherever they sit), else the configured MTS categories.
+    const live = internalIds?.length ? internalIds : null;
     const cats = [...cfg.mtsCategoryIds];
-    if (cats.length) {
+    if (live) {
+      const ph = live.map(() => '?').join(',');
+      mtsAuthors = new Set(q(`SELECT author_id FROM messages WHERE channel_id IN (${ph}) OR parent_id IN (${ph}) GROUP BY author_id HAVING count(*) >= 5`).all(...live, ...live).map((r) => r.author_id));
+    } else if (cats.length) {
       const ph = cats.map(() => '?').join(',');
       mtsAuthors = new Set(q(`SELECT author_id FROM messages WHERE channel_id IN (SELECT id FROM channels WHERE parent_id IN (${ph}))
         OR parent_id IN (SELECT id FROM channels WHERE parent_id IN (${ph})) GROUP BY author_id HAVING count(*) >= 5`).all(...cats, ...cats).map((r) => r.author_id));

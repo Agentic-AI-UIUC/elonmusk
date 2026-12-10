@@ -12,7 +12,7 @@ import { visibleFacts, tierOf } from './scope.js';
 
 export { COMMANDS };
 
-const NOPE = 'I only work in #general and the MTS channels.';
+const NOPE = "I can't read this channel, so I can't answer here.";
 const NO_MENTIONS = { parse: [] };
 const EPH = MessageFlags.Ephemeral;
 const MAX_PENDING = 15;
@@ -93,7 +93,7 @@ async function botCommand(i, { client, indexer }) {
     }
   }
   if (sub === 'briefing-show') {
-    if (modeForChannel(i.channel) !== 'mts') return say(i, 'I only show the briefing inside MTS channels.');
+    if (modeForChannel(i.channel) !== 'mts') return say(i, 'I only show the briefing in internal (non-public) channels.');
     const b = getBriefing();
     if (!b) return say(i, 'No briefing yet.');
     await i.deferReply({ flags: EPH });
@@ -154,7 +154,7 @@ export async function handleInteraction(interaction, { client, indexer }) {
 
     const mode = inGuild ? modeForChannel(interaction.channel) : null;
     if (!mode) return await say(interaction, NOPE);
-    if (!canAsk(mode, member)) return await say(interaction, 'You need the MTS role to use me in the MTS channels.');
+    if (!canAsk(mode, member, interaction.channel)) return await say(interaction, "You can't read this channel, so I can't answer for you here.");
 
     switch (name) {
       case 'ask':

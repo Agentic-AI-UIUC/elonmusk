@@ -1,12 +1,15 @@
 import { PermissionFlagsBits as P, ChannelType } from 'discord.js';
 import { cfg } from './config.js';
+import { everyoneCanRead } from './place.js';
 
-// Two modes:
-//  'mts'    - MTS category channels (and threads). Only MTS members (or admins) may ask.
-//             Context = channels the asker can see AND the MTS role can see, so an answer posted
-//             in an MTS channel never quotes a channel that MTS members can't open.
-//  'public' - #general (and its threads). Anyone may ask. Context = channels @everyone can see.
-// Anywhere else (other channels, DMs): the bot does not answer.
+// Where the bot answers: every channel, thread, forum post and voice-channel chat in the server it can read,
+// wherever it sits. The tier comes from who can read the place (place.js), never from a category list, so new
+// channels and channels moved between categories just work (#exec-channel moving out of the old MTS category
+// on Dec 9 silenced the bot there for good under the old category rule).
+//  'public' - @everyone can read it (and it isn't a private thread). Anyone may ask. Public context only.
+//  'mts'    - anything internal: MTS-wide channels, the exec channel, private channels and private threads.
+//             Anyone who can read it may ask; what an answer draws on is scoped to that place's audience.
+// null: DMs, other servers, IGNORE_CHANNEL_IDS, or a place the bot itself can't read.
 
 export function getGuild(client) {
   return client.guilds.cache.get(cfg.guildId);
@@ -33,21 +36,30 @@ function baseChannel(channel) {
   return channel?.isThread?.() ? channel.parent : channel;
 }
 
+const TEXTISH = new Set([ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildVoice, ChannelType.GuildStageVoice, ChannelType.GuildForum, ChannelType.GuildMedia]);
+
 // Returns 'mts' | 'public' | null for the channel a question was asked in.
 export function modeForChannel(channel) {
   if (!channel || channel.type === ChannelType.DM || channel.guildId !== cfg.guildId) return null;
   const base = baseChannel(channel);
-  if (!base) return null;
-  if (cfg.mtsChannelIds.has(base.id) || (base.parentId && cfg.mtsCategoryIds.has(base.parentId))) return 'mts';
-  if (cfg.publicChannelIds.has(base.id)) return 'public';
-  return null;
+  if (!base || !TEXTISH.has(base.type)) return null;
+  if (cfg.ignoreChannelIds.has(base.id) || cfg.ignoreChannelIds.has(channel.id)) return null;
+  const me = channel.guild?.members?.me;
+  try { if (me && !base.permissionsFor(me)?.has(P.ViewChannel)) return null; } catch { return null; }
+  const privateThread = channel.type === ChannelType.PrivateThread;
+  try { if (!privateThread && everyoneCanRead(base)) return 'public'; } catch { return null; }
+  return 'mts';
 }
 
-export function canAsk(mode, member) {
+// Public places: anyone. Internal places: MTS members, plus anyone who can read the channel (they already see it;
+// the answer only draws on what everyone reading the place can read).
+export function canAsk(mode, member, channel = null) {
   if (!member) return false;
-  if (mode === 'mts') return isMts(member);
   if (mode === 'public') return true;
-  return false;
+  if (mode !== 'mts') return false;
+  if (isMts(member)) return true;
+  const base = baseChannel(channel);
+  try { return !!base?.permissionsFor?.(member)?.has(P.ViewChannel | P.ReadMessageHistory); } catch { return false; }
 }
 
 // Permissions of a hypothetical member holding exactly @everyone + roleIds, in a non-thread channel.

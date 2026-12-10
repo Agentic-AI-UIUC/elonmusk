@@ -45,9 +45,11 @@ The bot serves one server. It ignores every guild except `GUILD_ID`.
 | `GUILD_ID` | yes | | the one server the bot serves |
 | `DISCORD_APP_ID` | yes | | application id (command registration, invite link) |
 | `MTS_ROLE_ID` | yes | | the internal team role; its members get internal mode |
-| `MTS_CATEGORY_IDS` | | | categories whose channels and threads are internal places |
+| `MTS_CATEGORY_IDS` | | | hint only: which internal channels hold MTS context. Who can ask where comes from live Discord permissions |
 | `MTS_CHANNEL_IDS` | | | extra internal channels outside those categories |
-| `PUBLIC_CHANNEL_IDS` | | | public places (e.g. #general) where anyone may ask |
+| `PUBLIC_CHANNEL_IDS` | | | hint only. Any channel @everyone can read is public; any other channel the bot can read is internal |
+| `IGNORE_CHANNEL_IDS` | | | channels (and their threads) the bot never answers in |
+| `CATCHUP_MINUTES` | `30` | | on restart or newly gained access, answer unanswered pings from this many minutes back |
 | `CANON_CHANNEL_IDS` | | | channels whose messages rank first in search (announcements, role descriptions, project lists) |
 | `ADMIN_ROLE_IDS`, `ADMIN_USER_IDS` | | | bot admins: `/fact set`, `/fact delete`, `/bot ...`. Anyone with Manage Server also counts. |
 | `OPERATOR_ROLE_IDS`, `OPERATOR_USER_IDS` | | | who may give server-admin orders in chat (moderation, roles, channels and the rest) |

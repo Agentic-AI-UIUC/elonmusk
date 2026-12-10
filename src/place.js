@@ -50,7 +50,10 @@ export const mtsCanRead = (c) => !!cfg.mtsRoleId && roleCanRead(c, cfg.mtsRoleId
 // Discord admins: their real channel access still counts.)
 const isAdminMember = (m) => !!m && !!m.permissions?.has(P.Administrator);
 const humans = (guild) => [...guild.members.cache.values()].filter((m) => !m.user?.bot);
-const isClubChannel = (c) => !!c && (cfg.mtsChannelIds.has(c.id) || (c.parentId && cfg.mtsCategoryIds.has(c.parentId)));
+// Internal club channels: every text channel the public can't read, wherever it sits (the old rule, "channels in the
+// MTS category", dropped #exec-channel from its own archive when it moved to another category on Dec 9).
+const isClubChannel = (c) => !!c && isText(c) && !everyoneCanRead(c);
+export const internalChannelIds = (guild) => [...(guild?.channels?.cache?.values() || [])].filter((c) => isClubChannel(c)).map((c) => c.id);
 
 function nameOf(m) {
   const real = realNameFor?.(m.id);

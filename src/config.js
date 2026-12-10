@@ -15,11 +15,16 @@ export const cfg = {
   // Small info channels whose full text goes into every prompt (what the club is, roles, project lists).
   infoChannelNames: [...list(process.env.INFO_CHANNEL_NAMES || 'information,about,rules,roles,faq')].map((s) => s.toLowerCase()),
   adminUserIds: list(process.env.ADMIN_USER_IDS),
-  // MTS mode: channels in these categories or these channel ids, plus their threads. MTS members only.
+  // The bot answers in every channel it can read; tiers come from channel permissions (access.js, place.js).
+  // These three are hints only: the MTS category/channels mark "club" channels for the briefing and the
+  // default channel for scripts/ask.js. They no longer decide where the bot answers.
   mtsCategoryIds: list(process.env.MTS_CATEGORY_IDS),
   mtsChannelIds: list(process.env.MTS_CHANNEL_IDS),
-  // Public mode: these channels (e.g. #general) and their threads. Anyone, public context only.
   publicChannelIds: list(process.env.PUBLIC_CHANNEL_IDS),
+  // Channels (or threads) where the bot stays quiet even when pinged.
+  ignoreChannelIds: list(process.env.IGNORE_CHANNEL_IDS),
+  // After a restart: answer pings that came in while it was down, up to this many minutes back.
+  catchupMinutes: num(process.env.CATCHUP_MINUTES, 30),
   // Channels whose messages count as "canon" in search (announcements, role descriptions, ...).
   canonChannelIds: list(process.env.CANON_CHANNEL_IDS),
   logChannelId: process.env.LOG_CHANNEL_ID || '',

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { q } from './db.js';
 import { cfg } from './config.js';
 import { fmtTime, jumpLink, truncate } from './util.js';
+import { liveGuild, everyoneCanRead } from './place.js';
 
 // Public club events, always in context: the Discord Events tab (upcoming/active) plus the
 // #announcements history (past and future events, winners, recaps). Both are public, so this
@@ -52,9 +53,14 @@ export async function eventsBlock(guild, { max = 40 } = {}) {
 // lists them, so the important ones (roles first) are never the part that gets cut.
 export function infoChannelsBlock(maxChars = 16000) {
   const order = (name) => { const i = cfg.infoChannelNames.indexOf(String(name).toLowerCase()); return i < 0 ? 99 : i; };
-  const rows = q(`SELECT c.name, m.author_name, m.created_at, m.content FROM messages m JOIN channels c ON c.id = m.channel_id
+  // This block goes into every prompt, #general included: only channels that still exist and everyone can read
+  // (fall-projects and spring-projects were deleted on Dec 9, but their stored text kept showing up).
+  const g = liveGuild();
+  const live = (id) => { if (!g) return true; const c = g.channels.cache.get(id); try { return !!c && everyoneCanRead(c); } catch { return false; } };
+  const rows = q(`SELECT c.id AS cid, c.name, m.author_name, m.created_at, m.content FROM messages m JOIN channels c ON c.id = m.channel_id
                   WHERE c.is_thread = 0 AND lower(c.name) IN (${cfg.infoChannelNames.map(() => '?').join(',') || "''"})
                   AND length(trim(COALESCE(m.content,''))) > 0 ORDER BY c.name, m.created_at`).all(...cfg.infoChannelNames)
+    .filter((r) => live(r.cid))
     .sort((a, b) => order(a.name) - order(b.name) || a.created_at - b.created_at);
   if (!rows.length) return '';
   let out = '';

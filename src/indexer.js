@@ -172,6 +172,13 @@ export class Indexer {
         if (!MESSAGE_PARENTS.has(ch.type) || !this.canRead(ch)) continue;
         total += await this.indexChannel(ch); chans++;
       }
+      // Drop rows for channels and categories that no longer exist (a deleted old #exec-channel and three deleted
+      // voice channels were still listed on Dec 9, so "#exec-channel" could resolve to the dead one). Threads stay:
+      // archived ones aren't in the cache but still exist.
+      const live = new Set(this.guild.channels.cache.keys());
+      const dead = q('SELECT id FROM channels WHERE is_thread = 0').all().map((r) => r.id).filter((id) => !live.has(id));
+      for (const id of dead) q('DELETE FROM channels WHERE id = ?').run(id);
+      if (dead.length) console.log(`[indexer] pruned ${dead.length} deleted channel(s)`);
       for (const t of await this.allThreads()) {
         if (!this.canRead(t)) continue;
         total += await this.indexChannel(t); chans++;
@@ -203,8 +210,8 @@ export class Indexer {
     c.on('messageDeleteBulk', (ms) => { for (const id of ms.keys()) deleteMessage(id); });
     c.on('threadCreate', (t) => { if (t.guildId === cfg.guildId) upsertChannel(this.channelRow(t)); });
     c.on('threadUpdate', (_o, t) => { if (t.guildId === cfg.guildId) upsertChannel(this.channelRow(t)); });
-    c.on('threadDelete', (t) => q('DELETE FROM messages WHERE channel_id = ?').run(t.id));
-    c.on('channelDelete', (ch) => q('DELETE FROM messages WHERE channel_id = ? OR parent_id = ?').run(ch.id, ch.id));
+    c.on('threadDelete', (t) => { q('DELETE FROM messages WHERE channel_id = ?').run(t.id); q('DELETE FROM channels WHERE id = ?').run(t.id); });
+    c.on('channelDelete', (ch) => { q('DELETE FROM messages WHERE channel_id = ? OR parent_id = ?').run(ch.id, ch.id); q(ch.type === ChannelType.GuildCategory ? 'DELETE FROM channels WHERE id = ?' : 'DELETE FROM channels WHERE id = ? OR parent_id = ?').run(...(ch.type === ChannelType.GuildCategory ? [ch.id] : [ch.id, ch.id])); });
     // Permission or name changes can make new channels readable: pick them up soon.
     c.on('channelUpdate', (_o, ch) => { if (ch.guildId === cfg.guildId) { upsertChannel(this.channelRow(ch)); this.scheduleSweep(); } });
     c.on('channelCreate', (ch) => { if (ch.guildId === cfg.guildId) this.scheduleSweep(); });

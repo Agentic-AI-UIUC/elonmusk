@@ -85,7 +85,7 @@ export const channelLabel = (c) => (c?.isThread?.() ? `thread "${c.name}" in #${
 // null if the asker may post in channel c through the bot, else the reason.
 async function cannotPost(c, ctx) {
   if (!c?.guild || c.guild.id !== cfg.guildId) return 'not in this server';
-  if (!modeForChannel(c)) return 'I only post in #general and the MTS channels';
+  if (!modeForChannel(c)) return "I can't read that channel";
   const member = ctx.member;
   const base = baseOf(c);
   const thread = c.isThread?.();
@@ -119,6 +119,8 @@ export async function post_message(args, ctx) {
   if (t.error) return `Not posted: ${t.error}`;
   if (t.ambiguous) return `Not posted: "${args.channel}" could be ${t.ambiguous.join(' / ')}. Ask which one, or pass the exact name.`;
   const c = t.channel;
+  // Your reply already goes here: posting too made two answers to one question in #general (Dec 9).
+  if (c.id === ctx.channelId && !ctx.isDM) return `Not posted: you're answering in ${channelLabel(c)} already, so put it in your reply instead of posting a second message.`;
   const why = await cannotPost(c, ctx);
   if (why) return `Not posted in ${channelLabel(c)}: ${why}.`;
   const { text, ids } = prepareText(truncate(String(args.text || ''), 1800), ctx);

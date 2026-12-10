@@ -623,7 +623,7 @@ export const ADMIN_SCHEMAS = [
     thread: str('The thread (name, link or id).'), channel: str('bulk actions: the parent channel.'), idle_days: { type: 'integer' },
     name: str('rename: new name.'), member: str('add_member/remove_member: who.'), reason: str('Short reason.'),
   }, ['action']),
-  fn('manage_role', 'Roles. Actions: add / remove (give or take a role from members: named members, everyone holding from_role, and/or everyone with no roles), list_members, create (no permissions), edit (name, color, hoist, mentionable), delete (needs confirmation). Batches over 25 members and removing MTS need confirmation. I can only manage roles below mine that are not managed or Administrator.', {
+  fn('manage_role', 'Roles. Actions: add / remove (give or take a role from members: named members, everyone holding from_role, and/or everyone with no roles), list_members, create (no permissions), edit (name, color, hoist, mentionable), delete (needs confirmation). Giving or taking a role waits for a yes unless the asker\'s own message names the role and each person (or the from_role); batches over 10 and removing MTS always wait. Before saying who holds a role, call list_members. I can only manage roles below mine that are not managed or Administrator.', {
     action: str('add | remove | list_members | create | edit | delete'),
     role: str('Role name, mention or id ("mts" = member of technical staff, "member").'),
     members: { type: 'array', items: { type: 'string' }, description: 'Members by handle, name, mention or id.' },
@@ -650,8 +650,9 @@ export const ADMIN_SCHEMAS = [
     min_account_age_days: { type: 'integer' }, review_channel: str('Where held joins are flagged (default: where it was set up).'),
     welcome_channel: str('Channel for a welcome message, or "none".'), welcome_text: str('Welcome text with {user} / {name}.'),
   }, ['action']),
-  fn('admin_log', 'Admin history. list: recent admin actions with ids (who, what, undoable). undo: reverse one by id (roles, renames, topics, moves, archives, locks, access changes, timeouts, nicknames, pins, bans, empty new channels).', {
+  fn('admin_log', 'Admin history. list: recent admin actions with ids (who, what, undoable). undo: reverse one by id (roles, renames, topics, moves, archives, locks, access changes, timeouts, nicknames, pins, bans, empty new channels). "Undo that" / "undo what you did" means the whole ask: pass batch=true with any one id from it and every action from that ask is reversed.', {
     action: str('list (default) | undo'), id: { type: 'integer' }, limit: { type: 'integer' },
+    batch: { type: 'boolean', description: 'undo: reverse every action from the same ask as this id, not just this one.' },
   }),
   fn('self_review', 'Your own lessons from feedback (you learn them every few hours from how people react in the internal channels). list: lessons active here and open code issues. review: rerun the review now. add: an operator teaches you a lesson ("remember to..."); it stays in this channel\'s tier. retire/restore: by id when a lesson is wrong or comes back.', {
     action: str('list (default) | review | add | retire | restore'), text: str('add: the lesson as one instruction to yourself.'), id: { type: 'integer' },

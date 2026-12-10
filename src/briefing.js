@@ -2,6 +2,7 @@ import { cfg } from './config.js';
 import { q, getSetting, setSetting } from './db.js';
 import { localParts, nowString, truncate } from './util.js';
 import { audienceChannels, getGuild } from './access.js';
+import { everyoneCanRead } from './place.js';
 import { chatOnce, MODELS } from './llm-client.js';
 
 const MAX_MSG_CHARS = 1500;
@@ -52,14 +53,15 @@ async function longComplete({ system, user, maxTokens }) {
   return { text, usage: r.usage, model: r.model };
 }
 
-// Channel ids (non-thread) that count as MTS source: MTS-configured AND readable by the MTS audience.
+// Channel ids (non-thread) that count as MTS source: internal (or MTS-configured) AND readable by the MTS audience.
 export function mtsAllowedChannelIds(guild) {
   const aud = audienceChannels(guild, 'mts');
   const out = new Set();
   for (const id of aud) {
     const c = guild.channels.cache.get(id);
     if (!c) continue;
-    if (cfg.mtsChannelIds.has(id) || (c.parentId && cfg.mtsCategoryIds.has(c.parentId))) out.add(id);
+    // Any MTS-readable channel the public can't read, wherever it sits (plus the configured MTS ones).
+    if (cfg.mtsChannelIds.has(id) || (c.parentId && cfg.mtsCategoryIds.has(c.parentId)) || !everyoneCanRead(c)) out.add(id);
   }
   return out;
 }

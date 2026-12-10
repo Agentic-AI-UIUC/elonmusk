@@ -123,9 +123,18 @@ export async function buildContext(message, client, place = null) {
     rows = q('SELECT * FROM messages WHERE channel_id = ? AND created_at < ? ORDER BY created_at DESC LIMIT ?')
       .all(message.channelId, message.createdTimestamp, limit).reverse();
   } catch {}
-  if (rows.length < Math.min(limit, 10)) {
+  // Always read the latest messages live too and merge: the index lags whenever the bot was restarting or had just
+  // been given access (it answered from stale history in #exec-channel on Dec 9 for exactly that reason).
+  if (message.id !== '0') {
     try {
-      const f = await ch.messages.fetch({ limit: Math.min(limit, 100), before: message.id });
+      const f = await ch.messages.fetch({ limit: Math.min(limit, 50), before: message.id });
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      for (const m of f.values()) if (m.content || m.embeds?.length || m.attachments?.size) byId.set(m.id, { ...byId.get(m.id), ...fromMsg(m) });
+      rows = [...byId.values()].sort((a, b) => a.created_at - b.created_at).slice(-limit);
+    } catch {}
+  } else if (rows.length < Math.min(limit, 10)) {
+    try {
+      const f = await ch.messages.fetch({ limit: Math.min(limit, 100) });
       const live = [...f.values()].sort((a, b) => a.createdTimestamp - b.createdTimestamp).map(fromMsg);
       if (live.length > rows.length) rows = live;
     } catch {}
@@ -149,7 +158,7 @@ export function pingGuard(text, guild, noPing) {
   return ids;
 }
 // isOp: the asker is an operator at all.
-export function contextNotes({ qText, operator, isOp = operator, askerName, askerId, channelId, dry = false, place, guild, reminders }) {
+export function contextNotes({ qText, probe = qText, operator, isOp = operator, askerName, askerId, channelId, dry = false, place, guild, reminders }) {
   let out = '';
   const waiting = operator && askerId ? pendingHere(channelId, { dry }) : [];
   const who = (p) => (p.operator_id === askerId ? askerName : guild?.members?.cache?.get(p.operator_id)?.displayName || 'another operator');
@@ -158,13 +167,31 @@ export function contextNotes({ qText, operator, isOp = operator, askerName, aske
   // Admin-sounding asks the bot can't act on here: a plain no, never a reinterpretation ("archive #x" is not "show me #x").
   if (!operator && !isOp && isAdminAsk(qText)) out += `\n\nNote: this may be a server-admin request. ${askerName} is not an operator. If they want you to change the server (archive, delete, lock, roles, bans...), say in one line that you can't do it for them and name who can, as plain names without @ (${names}); they won't be pinged. Don't reinterpret it as a different request and don't dump the channel's content. If it's just a question (how-to, opinion), answer it.`;
   if (reminders && /remind|schedul|ping|nag|recurr|daily|every|stop/i.test(qText || '')) out += `\n\nScheduled reminders touching this place (live database records; this is the truth):\n${reminders}`;
-  if (STRUCTURE_Q.test(qText || '')) out += `\n\nNote: if this is about how the club is organized now (the Dec 9, 2026 restructure: the member role, joining, applications, the board and VPs, FDE levels, MTS, who sees what in the server, how many spots), answer what ${askerName} means (read typos for intent: "will the member role be dicuss next semester" means dissolved, so lead with yes or no on that), from the CLUB STRUCTURE block and the board's public follow-ups. Give the post's specifics that bear on it in 2-5 short lines (its own wording for the key line, names, dates, what's still TBD), say plainly what the post doesn't say, and always end with the masked link to the announcement or #role-description. Your earlier replies in this channel are not a source, and some added things the post never said; don't repeat anything you can't find in CLUB STRUCTURE.`;
+  if (ROLE_STATE_Q.test(probe || qText || '') && /\broles?\b|\bfdes?\b|\bmts\b|\bvps?\b|\bpresident\b/i.test(probe || qText || '')) {
+    const facts = liveRoleFacts(guild);
+    if (facts) out += `\n\nLive role state, read from Discord just now (the only source for role colors and holders; earlier messages in this channel, yours included, may be wrong, and if one of yours was, say it was wrong in a few words):\n${facts}`;
+  }
+  if (STRUCTURE_Q.test(probe || qText || '')) out += `\n\nNote: if this is about how the club is organized now (the Dec 9, 2026 restructure: the member role, joining, applications, the board and VPs, FDE levels, MTS, who sees what in the server, how many spots), answer what ${askerName} means (read typos for intent: "will the member role be dicuss next semester" means dissolved, so lead with yes or no on that), from the CLUB STRUCTURE block and the board's public follow-ups. Give the post's specifics that bear on it in 2-5 short lines (its own wording for the key line, names, dates, what's still TBD), say plainly what the post doesn't say, and always end with the masked link to the announcement or #role-description. Your earlier replies in this channel are not a source, and some added things the post never said; don't repeat anything you can't find in CLUB STRUCTURE. ${place && !place.public ? 'This is an internal channel: the board\'s own newer discussion here counts as much as the post. If they talked it over after the post, lead with where that landed (who proposed what, and whether anyone decided), then the post. ' : ''}Never put a number on anything the post or the board didn't (how many FDEs, applicants, acceptance odds, comparisons with a company's intern intake): if it isn't decided, say so. If someone on the board already answered in the chat, agree with what they said instead of rewording it into something new.`;
   return out;
+}
+
+// "What color is X", "who has X": answered from the live guild, put right next to the question so the model
+// can't prefer its own earlier messages (on Dec 9 it repeated "#5865F2", a color it had promised and never set).
+export const ROLE_STATE_Q = /\b(colou?rs?|hex|who (?:has|have|holds?|got)|holders?|holding|assigned|has (?:the|it|them)|anyone (?:in|with|has))\b/i;
+export function liveRoleFacts(guild) {
+  const roles = [...(guild?.roles?.cache?.values?.() ?? [])].filter((r) => r.id !== guild.id && !r.managed).sort((a, b) => b.position - a.position);
+  if (!roles.length) return '';
+  const hex = (c) => (c ? `#${c.toString(16).padStart(6, '0').toUpperCase()}` : 'no color (default)');
+  return roles.slice(0, 40).map((r) => {
+    const ms = [...(r.members?.values?.() ?? [])].filter((m) => !m.user?.bot);
+    const who = !ms.length ? 'nobody' : ms.length <= 12 ? ms.map((m) => `@${m.user?.username || m.displayName}`).join(', ') : `${ms.length} members`;
+    return `- ${r.name}: ${hex(r.color)}, held by ${who}`;
+  }).join('\n');
 }
 
 // Questions about the club's structure, roles and joining (the restructure). Broad on purpose: the note it adds
 // only says where the answer comes from and how much detail to give.
-export const STRUCTURE_Q = /\b(restructur\w*|member ?roles?|membership|members?|fdes?|forward[- ]deployed|mts|vps?|vice president|board|exec|join(?:ing)?|apply|applica\w*|selection|recruit\w*|roles?|positions?|spots?|info night|deadlines?|president|structure|organi[sz]ation|public server|private server|client threads?)\b/i;
+export const STRUCTURE_Q = /\b(restructur\w*|member ?roles?|membership|members?|fdes?|forward[- ]deployed|mts|vps?|vice president|board|exec|join(?:ing)?|apply|applica\w*|selection|recruit\w*|roles?|positions?|spots?|info night|deadlines?|president|structure|organi[sz]ation|public server|private server|client threads?|get into|get in|harder|selective|competitive|how many|acceptance|accept(?:ed|ing)?|interview\w*|power ?day)\b/i;
 
 async function getImages(message) {
   const out = [];
@@ -231,13 +258,13 @@ export async function handleQuestion({ client, source, message, interaction, que
 
   const mode = modeForChannel(channel);
   if (!mode) {
-    if (isInt) await interaction.reply({ content: 'I only work in #general and the MTS channels.', flags: MessageFlags.Ephemeral }).catch(() => {});
+    if (isInt) await interaction.reply({ content: "I can't read this channel, so I can't answer here.", flags: MessageFlags.Ephemeral }).catch(() => {});
     return;
   }
   const member = await getMember(client, userId);
   const place = await placeFor(channel).catch((e) => { console.error('[place]', e.message); return null; });
   // Anyone who can read an internal channel may ask there: what they get is scoped to that channel's audience.
-  if (!(canAsk(mode, member) || (place && !place.public && place.readerIds.has(userId)))) {
+  if (!(canAsk(mode, member, channel) || (place && !place.public && place.readerIds.has(userId)))) {
     if (isInt) await interaction.reply({ content: "That one's for MTS members.", flags: MessageFlags.Ephemeral }).catch(() => {});
     return;
   }
@@ -277,9 +304,9 @@ export async function handleQuestion({ client, source, message, interaction, que
   try {
     if (isInt) await interaction.deferReply();
     else {
-      statusMsg = await message.reply({ content: 'On it...', allowedMentions: NO_MENTIONS });
+      // No "On it..." message: Discord's own "Elon Musk is typing..." shows while it works (each call lasts ~10 s).
       channel.sendTyping?.().catch(() => {});
-      typing = setInterval(() => channel.sendTyping?.().catch(() => {}), 8000);
+      typing = setInterval(() => channel.sendTyping?.().catch(() => {}), 7000);
     }
     lastEdit = Date.now();
 
@@ -314,7 +341,12 @@ export async function handleQuestion({ client, source, message, interaction, que
       contextText = await buildContext({ channel, channelId: channel.id, id: '0', createdTimestamp: Date.now() }, client, place).catch(() => '');
     }
 
-    contextText += contextNotes({ qText, operator, isOp: isOperator(member), askerName, askerId: userId, channelId: channel.id, place, guild, reminders });
+    // An empty ping is about whatever the chat was just discussing: let the last few lines pick the notes.
+    const probe = stripped ? qText : contextText.split('\n').slice(-6).join(' ');
+    contextText += contextNotes({ qText, probe, operator, isOp: isOperator(member), askerName, askerId: userId, channelId: channel.id, place, guild, reminders });
+    // Caught up after a restart: say nothing about it unless it's been a while, and read what came after.
+    const lateMin = isInt ? 0 : Math.round((Date.now() - message.createdTimestamp) / 60000);
+    if (lateMin >= 2) contextText += `\n\nNote: this message came in ${lateMin} min ago while you were restarting. Answer it now. If the chat after it already settled it, keep it to one line.`;
     // "Who can do this" replies name the operators without pinging them.
     noPing = !operator && isAdminAsk(qText) ? new Set(cfg.operatorUserIds) : null;
     const ctx = {
