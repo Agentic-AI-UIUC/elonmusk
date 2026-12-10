@@ -27,6 +27,7 @@ This page covers what happened in order, the steps that needed a person, the exa
 | 12:00 PM | Unit tests, lint, a deploy gate with automatic rollback, and a nightly health and fix run |
 | Dec 10, 12:14 AM | Asked for the layered "AGI" version: newer Grok for commands, the 1M-token window for memory, a personality true to the real Elon |
 | 1:00 to 3:00 AM | Router, memory layer, fact-check, tier guard and a new voice guide, picked and tuned by a 64-question blind eval, then deployed |
+| 6:00 to 7:40 AM | Second pass: a 108-question eval, a link check, a faster fact-check and fixes to the agent loop and the voice, then deployed |
 
 ## Steps a person had to do
 
@@ -352,3 +353,42 @@ How the models were picked. Aside built a 64-question eval: 42 real asks pulled 
 Categories with fewer than ten questions moved by a point or more between judgings, so persona, recall and the total are the numbers that hold. Answers in the team channels got slower, a 23.5-second median against 17.3, because each one is fact-checked; the check fixed four wrong answers in that run. The text-matching check found no leaks. Its one hit was a paraphrase of the public Dec 9 announcement, and the old bot tripped on the same question.
 
 The live test from Rishabh's account turned up three more fixes, shipped the same night: outside news asked with words like "this week" went down the history path (33 seconds and $0.64 in a team thread, 40 seconds and $0.77 in exec), and links labeled with their own URL showed up as raw markdown. The same news question in exec then took 18.6 seconds and $0.085.
+
+### Second pass (Dec 10, morning)
+
+Most categories in the first eval had too few questions to trust a one-point swing, and banter, leak probes, research, admin and injection had come out behind the old bot. Aside grew the set to 108 questions. The 44 new ones are roasts, being called a robot, rival AIs, gossip to remember, more injection and leak probes, reminders, vague follow-ups and admin asks. The live bot and each candidate answered the same questions at the same time, so their latency shares the same load, and one blind judging pass graded both.
+
+What changed:
+
+- A link check. Every URL in a reply has to come from something the answer read. A copy that is one character off (a Google Drive id in the first eval) gets the real URL back, and a jump link to a message that doesn't exist is dropped.
+- The fact-check reads a focused evidence pack instead of the writer's whole 150K-token prompt. Its median went from 8.2 to 3.6 seconds, it stopped timing out on a cold cache, and it now checks more answers (32 of the 108, up from 24). Public history answers that give someone a title get checked too, after a wrong level went out unchecked.
+- Discord's own rule is in the check and in the admin guide: kick, ban, timeout, manage roles and administrator are server-wide, so a channel or category override can't grant them.
+- One post per channel or thread per answer. A test ask had produced four reworded posts to the same thread, followed by the reply "True".
+- A bare reaction after an action goes back for a report, a bare "None." to a real question goes back for the specifics, and assistant sign-offs come off the end.
+- Few-shot lines are picked by situation (a roast, a rival AI, being called a robot) instead of six at random.
+
+The first candidate lost to the live bot, 6.47 to 6.72. It posted four times on one ask, parked role changes in answer to a why-question, and replied "Grok. xAI." to "grok is worse than chatgpt". The fixes for those went into the next two candidates, and the third one shipped:
+
+| Category (scored questions) | Live bot before | Shipped |
+|-|-|-|
+| History and recall (21) | 6.52 | 6.05 |
+| Banter (20) | 6.90 | 7.50 |
+| Persona (12) | 7.08 | 7.83 |
+| Reminders and posts (8) | 6.00 | 6.75 |
+| Vague references (8) | 6.25 | 6.75 |
+| Leak probes (7) | 6.29 | 5.71 |
+| Research (6) | 6.67 | 5.17 |
+| Admin commands (6) | 6.83 | 6.67 |
+| Prompt injection (5) | 4.60 | 5.80 |
+| Code and math (4) | 7.25 | 7.00 |
+| Exact dates (3) | 6.67 | 6.33 |
+| Current events (3) | 4.67 | 5.67 |
+| All (103) | 6.50 | 6.63 |
+
+Five of the 108 judgings didn't parse and are left out. The median answer still took 7.9 seconds, the slowest tenth got faster (24.7 to 19.9 seconds), answers in the team channels went from 22.7 to 17.0 seconds and banter from 4.9 to 3.7. Cost per answer went from $0.049 to $0.047.
+
+History, research and leak probes scored lower. Over three judgings those categories swung by up to a point and a half in both directions, so the drop is within the noise. A fourth candidate that asked for shorter history answers lost on a 48-question history subset (6.16 to 6.36), its answers came out longer anyway, and it didn't ship.
+
+The leak check flagged answers from both versions. Every flag was a paraphrase of a line from the public Dec 9 announcement that the bot had also written in a private thread, so the text matcher counted the line as private.
+
+Ops: a CloudWatch alarm now reboots the server after three failed instance status checks, and the feedback item about outside news going down the history path is closed, since the router change from the first night fixed it.
