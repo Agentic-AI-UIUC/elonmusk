@@ -1,18 +1,49 @@
 # How the bot works
 
-A single Node process (`src/index.js`) holds one Discord gateway connection, keeps a SQLite copy of the server, and answers questions with an LLM that can call tools. There is no build step and no separate worker: background jobs run on timers inside the same process.
+A single Node process (`src/index.js`) holds one Discord gateway connection, keeps a SQLite copy of the server, and answers questions through a small stack of model layers that can call tools. There is no build step and no separate worker: background jobs run on timers inside the same process.
 
 ## From a message to an answer
 
 1. Trigger. `index.js` passes a message on only when it @mentions the bot (or the bot's managed role) or replies to one of the bot's messages. Slash commands go through `commands.js`; buttons and menus from panels, giveaways and tickets go to `admin-plus.js`.
 2. Gate (`answer.js`, `access.js`). `modeForChannel` decides if the channel is a public channel (`PUBLIC_CHANNEL_IDS`), an internal one (`MTS_CATEGORY_IDS`, `MTS_CHANNEL_IDS`, and their threads), or neither. If neither, the bot stays silent. In internal places the asker has to be an MTS member or someone who can read that channel. Then the paused flag and the daily limits are checked (per user, plus an optional global token budget).
 3. Place (`place.js`). `placeFor(channel)` works out exactly who can read the channel the answer will land in, and from that, which channels the answer may draw on. See the privacy model below.
-4. Context (`answer.js`). The channel's recent conversation, the reply chain or the whole thread, image attachments (sent to the model only if it supports vision), and notes for special cases, such as an operator asking for admin work.
-5. Prompt (`prompt.js`). Static persona and rules first, then slow-changing knowledge blocks, then the per-question details last, so the long prefix stays cacheable. The knowledge blocks are PEOPLE, CLUB, SERVER ROLES, SERVER REGULARS, CLUB EVENTS & ANNOUNCEMENTS, the briefings, and in internal places the full archive of internal messages (`archive.js`). After those come PLACE, CHANNEL MAP, ADMIN (operators only) and SCHEDULED REMINDERS.
-6. Agent loop (`agent.js`, `llm-client.js`). The model gets the tool list for this place and may call tools for up to `MAX_TOOL_ROUNDS` rounds (`MAX_TOOL_ROUNDS_MTS` internally). Identical action calls inside one answer run once. If the primary model errors or times out, the same request goes to the fallback model, with images stripped for text-only models. On the last round the tools are removed and the model is told to answer with what it found. Replies that claim the bot did something are checked against what the tools actually did.
-7. Post-processing (`answer.js`). Archive refs like `[m123]` become Discord jump links (`archive.js`), and links to messages the bot has never seen are dropped. `@Name` and known real names become user mentions, capped, and never roles, @everyone or @here (`roster.js`). Then math is rendered (`math.js`), the text is split at 1,900 characters, and the reply goes out with an explicit mention allowlist and embeds suppressed. The "On it..." status line is edited while tools run and deleted at the end. Each answer writes a `usage_log` row and, if configured, a line in `LOG_CHANNEL_ID`.
+4. Route (`router.js`). The router sorts the ask and picks its path. See [The layers](#the-layers).
+5. Context (`answer.js`). The channel's recent conversation, the reply chain or the whole thread, image attachments (sent to the model only if it supports vision), and notes for special cases, such as an operator asking for admin work.
+6. Prompt (`prompt.js`). Static persona and rules first, then slow-changing knowledge blocks, then the per-question details last, so the long prefix stays cacheable. The fast path (banter, code, web, images) drops the long knowledge blocks. The knowledge blocks are PEOPLE, CLUB, SERVER ROLES, SERVER REGULARS, CLUB EVENTS & ANNOUNCEMENTS, the briefings, and in internal places the full archive of internal messages (`archive.js`). After those come PLACE, CHANNEL MAP, ADMIN (operators only) and SCHEDULED REMINDERS.
+7. Agent loop (`agent.js`, `llm-client.js`). The writer model gets the tool list for this place and may call tools for the route's number of rounds. Read-only tools in one round run in parallel; identical action calls inside one answer run once. On the last round the tools are removed and the model is told to answer with what it found. Replies that claim the bot did something are checked against what the tools actually did, then the fact-check reads the draft.
+8. Post-processing (`answer.js`). Archive refs like `[m123]` become Discord jump links (`archive.js`), and links to messages the bot has never seen are dropped. The tier guard (`guard.js`) removes any link or channel name the audience can't open. `@Name` and known real names become user mentions, capped, and never roles, @everyone or @here (`roster.js`). Then math is rendered (`math.js`), the text is split at 1,900 characters, and the reply goes out with an explicit mention allowlist and embeds suppressed. Discord's "Elon Musk is typing..." shows while it works. Each answer writes a `usage_log` row (route, tokens, cached tokens, cost, and every layer's model, tokens and time) and, if configured, a line in `LOG_CHANNEL_ID`.
 
-`scripts/ask.js` runs steps 2 to 7 against the real database without posting anything. Use it to test prompt or tool changes.
+`scripts/ask.js` runs steps 2 to 8 against the real database without posting anything, and prints the route, the memory read, the fact-check verdict and each layer's cost. Use it to test prompt or tool changes. `scripts/eval.js` does the same for a whole question set and `scripts/eval-judge.js` grades two runs side by side.
+
+## The layers
+
+Each ask goes through up to five layers. The router decides which ones run, so a joke comes back in a few seconds and a question about what the team decided last month can pull in the whole history.
+
+| Layer | Model | What it does |
+|-|-|-|
+| Router (`router.js`) | none, rules only | Sorts the ask into banter, lookup, recall, research, admin, task, web, code, image or general. That picks the writer model, its reasoning effort and tool rounds, the prompt size, and whether the fact-check runs. News about an outside company ("did starship fly this week") goes to the web path with the slim prompt, even in the team channels. No model call, so it adds no time. |
+| Writer (`agent.js`) | Grok 4.3; Grok 4.6 for images | Plans, calls tools (search, Discord reads, docs, web, reminders, admin) and writes the reply. Banter, code, web and image asks get a slim prompt without the long knowledge blocks. |
+| Memory (`recall.js`, the `deep_recall` tool) | Grok 4.3, 1M-token window | Reads every message the audience of this place can see in one pass and returns the messages that answer the question, quoted with dates and jump links, newest decision first. The writer calls it when the knowledge blocks, the archive and a search or two don't settle a question about the server's past. |
+| Fact-check (`verify.js`) | Grok 4.3 | In MTS and exec places, and on any reply that claims an action, it reads the draft next to the writer's own prompt, the tool results, live server state, the memory evidence, the recent chat and past lessons. A flag stands only if the evidence contradicts the draft, an action has no tool result behind it, a made-up link or quote shows up, a channel the audience can't read is named, or the bot calls itself a bot. The writer gets one pass to fix what holds up. |
+| Tier guard (`guard.js`) | none | Last step, deterministic: drops jump links, channel mentions and #names of channels the audience can't read, and turns a link labeled with its own URL into a plain link, since Discord shows those as raw markdown. Code is left alone. |
+
+Why this split. The Dec 10 eval ran 64 questions (42 real asks from the server plus probes for persona, leaks, vague references, dates, commands, web and code) through the old single-model bot and each new version, and a judge model that had read the whole history the audience could see graded every answer blind on correctness, sources, voice and length. Three findings set the design:
+
+- Grok 4.6 at high effort took 5 to 26 seconds per call and cost three to five times as much as Grok 4.3 on knowledge questions, without better answers. At low effort it was the fastest on banter (2 to 4 seconds) but wordier, and the judge scored it less like him. On the commands, Grok 4.3 scored 6.8 of 8 to Grok 4.6's 6.6, at an 11.5-second median to 20.2. So Grok 4.3 writes everything, Grok 4.6 reads images and backs it up, and `ROUTE_TIERS` moves any kind of ask to the other model without a code change.
+- Reading the full history takes 20 to 40 seconds even when it is cached, because the model still decodes over about 500K tokens. When every history question waited for that read, the median recall answer took 30 seconds. On demand, the median fell to about 7 seconds with better scores, because most answers were already in the knowledge blocks, the archive or one search.
+- A fact-check that flagged anything "unsupported" rewrote true answers out (a real channel, a real builder, a real request), since it sees less than the writer. It now acts only on contradictions, unbacked actions, invented links or quotes, leaks and bot self-claims.
+
+Fallbacks. The writer's chain is Grok 4.3, then Grok 4.6, then Kimi K2 Thinking. A model that times out is skipped at once instead of retried, and a prompt too big for a model's window skips that model. The fact-check is one call with a 15-second deadline and no chain: if it can't run, the reply goes out unchecked instead of late. If every model fails, the bot says it hit an error and to try again, so it never goes quiet.
+
+Caching. Bedrock reuses a cached prompt prefix only when requests carry xAI's `x-grok-conv-id` header. The writer's id is per place and prompt size, the memory read's id is per corpus, and the fact-check reuses the writer's prompt and id, so a draft is checked mostly from cache. Cached input costs about a sixth of fresh input on Grok 4.3.
+
+Privacy. Every layer gets only what the place allows. The memory corpus is built from the place's visibility, the same rule as the archive, so a public ask reads a public corpus with its own cache id. The fact-check sees only the writer's place-scoped prompt and evidence, and flags any mention of a channel the audience can't read. The tier guard removes whatever slips past. `test/guard.test.js` and `test/layers.test.js` plant marker text in each tier and check that public asks can't reach MTS or exec text through any layer or cache, and the eval's leak check compares every answer with text that exists only in channels its audience can't read.
+
+Learning. Lessons from feedback go into the writer's prompt and into the fact-check, which flags a repeat. Each answer's episode records the route it took and what the fact-check caught, so the review job can tell which paths miss. Every answer's `usage_log` row has its route, cost, cached tokens and each layer's model, tokens and time.
+
+## The voice (`voice.js`)
+
+The voice guide comes from 677 of Elon's own X posts (Sep 26 to Dec 9, 2026; authorship checked post by post, reposts and political posts left out) and from quotes checked against their sources: first principles, "the best part is no part", the five-step algorithm, "if a schedule is long, it's wrong". The numbers drive the rules. His median post is 3 words, a third are one word ("True" 55 times, "Yes" 28, "Exactly" 12), short posts never end in a period, and he never posts a bare "No". Twenty-two real posts sit in the prompt as rhythm examples, labeled as old posts and never news. Original example lines go in a pool, and each answer sees a few at random so the bot doesn't repeat itself. Substance comes first; in the team channels accuracy beats jokes.
 
 ## Privacy model
 
@@ -100,11 +131,16 @@ Posts come from Polymarket's public XTracker API. Only his own posts count: X's 
 | `src/place.js` | who can read a place and what it may draw on; tier labels; channel map |
 | `src/scope.js` | tier checks for facts, notes and lessons |
 | `src/learning.js` | self-improvement: lessons and code issues from feedback |
-| `src/answer.js` | the full question-to-reply pipeline, limits, status line, logging |
+| `src/answer.js` | the full question-to-reply pipeline, limits, typing indicator, logging |
+| `src/router.js` | the first layer: sorts each ask and picks its path, model and effort |
+| `src/recall.js` | the memory layer: one 1M-context read of everything a place's audience can see |
+| `src/verify.js` | the fact-check layer |
+| `src/guard.js` | the tier guard on every reply |
+| `src/dryrun.js` | the same pipeline with nothing posted, for `ask.js` and the eval |
 | `src/prompt.js` | system prompt: persona, rules, knowledge blocks |
 | `src/voice.js` | the voice guide measured from Elon's real posts |
-| `src/agent.js` | tool-calling loop, dedup of actions, action-claim check |
-| `src/llm-client.js` | OpenAI-compatible client with primary and fallback models |
+| `src/agent.js` | tool-calling loop, parallel reads, dedup of actions, action-claim check, fact-check pass |
+| `src/llm-client.js` | OpenAI-compatible client: model tiers, fallback chains, caching ids, cost per call |
 | `src/tools.js` | read tools (search, channels, members, events, summaries, GitHub, web, docs) and the tool list per place |
 | `src/actions.js` | posting and reminders |
 | `src/admin.js`, `src/admin-plus.js` | server admin and moderation |

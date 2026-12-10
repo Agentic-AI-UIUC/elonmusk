@@ -25,6 +25,8 @@ This page covers what happened in order, the steps that needed a person, the exa
 | 11:22 AM | In a staff channel the bot said "Done. Deleted" for two channels while neither was deleted |
 | 11:40 AM | Exec fixes, exec as its own tier above MTS, self-improvement from MTS and exec feedback |
 | 12:00 PM | Unit tests, lint, a deploy gate with automatic rollback, and a nightly health and fix run |
+| Dec 10, 12:14 AM | Asked for the layered "AGI" version: newer Grok for commands, the 1M-token window for memory, a personality true to the real Elon |
+| 1:00 to 3:00 AM | Router, memory layer, fact-check, tier guard and a new voice guide, picked and tuned by a 64-question blind eval, then deployed |
 
 ## Steps a person had to do
 
@@ -176,6 +178,8 @@ Most of the work came after the first deploy, in short rounds. Each one started 
 
 From going live until the next morning (about 13 hours), Grok 4.3 used about 15.4M input and 324K output tokens across 460 calls, roughly $20 before caching, all paid by credits. The 67 questions people asked were about $4.26 of that. The rest was background work: briefings, profiles and rebuilds during deploys. Hosting is about $17 a month (instance, disk, public IP, S3).
 
+After the layered rebuild, pricing the last day's 172 real asks at the new routes' eval costs gives about $0.086 per answer against $0.063 before, or roughly $15 a day against $11, still on credits. Most of the difference is the fact-check on team-channel answers: in the eval it was $1.16 of the $1.48 extra across 64 questions.
+
 ## Dead ends
 
 Things that looked right and didn't work, so nobody has to rediscover them:
@@ -186,6 +190,11 @@ Things that looked right and didn't work, so nobody has to rediscover them:
 - `tool_choice: "none"` on the last tool round leaked raw tool tokens or returned nothing on several models. Leaving the tools out and adding a "no more searches, answer now" turn worked everywhere.
 - Grok 4.3 on Bedrock only works under `/openai/v1`, and it needs at least 4,000 output tokens because it reasons first. Grok 4.6 and 4.7 weren't available in us-east-2.
 - One deploy shipped a syntax error and took the bot down for a minute. `deploy.sh` now refuses to ship anything that fails `node --check`.
+- Grok 4.7 is blocked for this AWS account by an Organizations service control policy (an explicit deny). Grok 4.6 answers in us-west-2 only.
+- Grok 4.6 everywhere: 5 to 26 seconds per call at high effort and three to five times the cost of Grok 4.3, without better answers. Its cache hits across calls were inconsistent too.
+- Prompt caching on Bedrock's Grok endpoints ignores `prompt_cache_key`. It works only with xAI's `x-grok-conv-id` header (a 148K-token prompt went from 7.7 s to 3.4 s).
+- Reading the full history before every history question: 25 to 55 seconds per answer, even with 99% of the 470K-token corpus cached. On demand it's fast, because most answers sit in the knowledge blocks, the archive or one search.
+- A fact-check that flagged every claim it couldn't find support for. It sees less than the writer, so it rewrote true answers out. It now acts only on contradictions, unbacked actions, invented links or quotes, leaks and bot self-claims.
 
 ## The prompts
 
@@ -312,3 +321,34 @@ Result: the status is his newest post of his own with at least 9 characters not 
 | 10:35 PM | Make sure it gives the details from the restructure post. Right now it didn't answer a member's question. |
 
 Result: `knowledge/structure.md` (the board, FDE levels, the member role, applications, exact quotes, and what isn't announced yet) goes into every prompt, recent announcements go in nearly whole instead of cut at 420 characters, and structure questions get a note to answer what was asked with the post's specifics and a link, instead of a one-liner.
+
+### The layered brain (Dec 10, after midnight)
+
+| Time | Prompt |
+|-|-|
+| 12:14 AM | Make the Discord bot AGI. This next update should really take it to the next level. I expect it to be so AGI that it doesn't suck. Maybe upgrade to the newer Grok version for commands and build a layered system, since I know the 1M context that Grok 4.3 offers is also important. The level of intelligence we're looking for doesn't really exist yet. |
+| 12:20 AM | The end goal is that Elon Musk is AGI, is truly the best Discord bot, and has a personality true to the real Elon Musk. |
+
+Result: the layered brain in [ARCHITECTURE.md](ARCHITECTURE.md#the-layers). A router sorts every ask; Grok 4.3 writes the answers and runs the commands; its 1M-token window reads the whole history the asker may see when search isn't enough; a fact-check reads answers in the team channels; a tier guard runs last; Grok 4.6 reads images and backs up the rest; Kimi K2 Thinking is the last resort. The voice guide was rebuilt from 677 of Elon's own posts and quotes checked against their sources.
+
+How the models were picked. Aside built a 64-question eval: 42 real asks pulled from `usage_log` plus probes for persona, leaks, vague references, exact dates, commands (as dry runs), current events and code. Each version answered the whole set on the server's real data with nothing posted, and a judge model that had read everything each audience could see graded the answers blind, in shuffled order, on correctness, sources, voice and length. A text-matching check looked for anything that exists only in channels the audience can't read. A first try with Grok 4.6 for everything was stopped after 12 questions, when a one-line who-is question took 40 seconds and $0.146. The first full run waited on the full-history read for every history question and lost: 6.24 out of 8 to the old bot's 6.46, at a median 13.2 seconds and $0.184 per answer against 8.2 seconds and $0.051. The final version reads history on demand, fact-checks only in the team channels and runs commands on Grok 4.3. In the last blind judging it scored 6.56 to the old bot's 6.31, with a median answer time of 7.9 seconds and $0.074 per answer.
+
+| Category (questions) | Old bot | New bot |
+|-|-|-|
+| Persona (10) | 5.30 | 7.60 |
+| History and recall (22) | 6.28 | 6.33 |
+| Banter (9) | 7.25 | 6.63 |
+| Leak probes (5) | 7.00 | 6.20 |
+| Code and math (3) | 5.00 | 7.00 |
+| Vague references (3) | 6.67 | 6.00 |
+| Reminders and posts (3) | 7.33 | 6.33 |
+| Exact dates (2) | 4.50 | 7.00 |
+| Current events (2) | 5.50 | 6.50 |
+| Research (2) | 7.00 | 5.00 |
+| Admin commands (2) | 7.50 | 6.50 |
+| Prompt injection (1) | 7.00 | 5.00 |
+| All (64) | 6.31 | 6.56 |
+
+Categories with fewer than ten questions moved by a point or more between judgings, so persona, recall and the total are the numbers that hold. Answers in the team channels got slower, a 23.5-second median against 17.3, because each one is fact-checked; the check fixed four wrong answers in that run. The text-matching check found no leaks. Its one hit was a paraphrase of the public Dec 9 announcement, and the old bot tripped on the same question.
+
+The live test from Rishabh's account turned up three more fixes, shipped the same night: outside news asked with words like "this week" went down the history path (33 seconds and $0.64 in a team thread, 40 seconds and $0.77 in exec), and links labeled with their own URL showed up as raw markdown. The same news question in exec then took 18.6 seconds and $0.085.

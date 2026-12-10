@@ -64,23 +64,43 @@ The bot answers only in public and internal places. A channel in neither list ge
 
 ### Models
 
-Any OpenAI-compatible chat-completions endpoint with tool calling works. Production uses Amazon Bedrock's OpenAI-compatible ("mantle") endpoints.
+Any OpenAI-compatible chat-completions endpoint with tool calling works. Production uses Amazon Bedrock's OpenAI-compatible ("mantle") endpoints with three tiers: `bulk` (Grok 4.3 in us-east-2, 1M-token window) writes the answers, runs the commands, the memory layer and the fact-check; `main` (Grok 4.6 in us-west-2) reads images and is bulk's first backup; and `fallback` (Kimi K2 Thinking) is the last resort. [ARCHITECTURE.md](ARCHITECTURE.md#the-layers) explains the split.
 
 | Variable | Default | Purpose |
 |-|-|-|
-| `LLM_BASE_URL` | (required) | primary endpoint, e.g. `https://bedrock-mantle.us-east-2.api.aws/openai/v1` |
-| `LLM_MODEL` | `xai.grok-4.3` | primary model |
+| `LLM_BASE_URL` | (required) | main endpoint, e.g. `https://bedrock-mantle.us-west-2.api.aws/openai/v1` |
+| `LLM_MODEL` | `xai.grok-4.6` | main model |
 | `LLM_MAX_TOKENS` | `12000` | max output tokens. Reasoning models spend part of this thinking, so keep it at 4000 or more or replies come back empty. |
-| `LLM_TIMEOUT_MS` | `60000` | per-call timeout before falling back |
-| `LLM_VISION` | `true` | send image attachments to the primary model |
-| `LLM_REASONING_MTS`, `LLM_REASONING_PUBLIC` | `high` | `reasoning_effort` per mode |
+| `LLM_TIMEOUT_MS` | `90000` | per-call timeout before the next model in the chain |
+| `LLM_CONTEXT_TOKENS` | `500000` | main model's window; bigger prompts skip it |
+| `LLM_VISION` | `true` | send image attachments to the main model |
+| `LLM_REASONING_MTS`, `LLM_REASONING_PUBLIC` | `high` | `reasoning_effort` when no route sets one |
+| `BULK_BASE_URL` | `LLM_BASE_URL` | bulk endpoint, e.g. `https://bedrock-mantle.us-east-2.api.aws/openai/v1` |
+| `BULK_API_KEY` | `LLM_API_KEY` | |
+| `BULK_MODEL` | `xai.grok-4.3` | bulk model (answers, commands, memory layer, fact-check, background jobs) |
+| `BULK_MAX_TOKENS` | `12000` | |
+| `BULK_TIMEOUT_MS` | `120000` | |
+| `BULK_CONTEXT_TOKENS` | `1000000` | bulk model's window |
+| `BULK_VISION` | `true` | |
 | `FALLBACK_BASE_URL` | | fallback endpoint (e.g. `https://bedrock-mantle.us-east-2.api.aws/v1`) |
 | `FALLBACK_MODEL` | `moonshotai.kimi-k2-thinking` | fallback model |
 | `FALLBACK_MAX_TOKENS` | `6000` | |
 | `FALLBACK_TIMEOUT_MS` | `60000` | |
+| `FALLBACK_CONTEXT_TOKENS` | `250000` | fallback window; bigger prompts skip it |
 | `FALLBACK_VISION` | `false` | images are stripped for the fallback unless this is `true` |
+| `ROUTE_TIERS` | | moves kinds of asks to the other model, e.g. `admin:main,code:main`. Kinds: banter, lookup, recall, research, admin, task, web, code, image, general. Default: `image` on main, everything else on bulk |
+| `BANTER_TIMEOUT_MS` | `25000` | a banter call slower than this goes to the next model |
+| `RECALL_ENABLED` | `true` | the memory layer (`deep_recall`: one full-history read when search isn't enough) |
+| `RECALL_MAX_CHARS` | `2600000` | cap on the corpus a read sends; the oldest messages drop first |
+| `RECALL_EFFORT` | `low` | `reasoning_effort` for the read |
+| `RECALL_TIMEOUT_MS` | `75000` | |
+| `RECALL_DAILY_MAX` | `400` | full-history reads per day across everyone |
+| `VERIFY_ENABLED` | `true` | the fact-check pass (team channels, plus any reply that claims an action) |
+| `VERIFY_EFFORT` | `low` | |
+| `VERIFY_TIMEOUT_MS` | `15000` | a check that takes longer is skipped and the reply goes out |
+| `MODEL_PRICES` | | JSON of USD per 1M tokens `[input, cached input, output]` per model, for the cost columns in `usage_log`, e.g. `{"xai.grok-4.6":[2.2,0.55,6.6]}` |
 
-On Bedrock, Grok only works under `/openai/v1` and Kimi only under `/v1`. The key is a Bedrock API key (a service-specific credential for an IAM user with Bedrock access).
+On Bedrock, Grok only works under `/openai/v1` and Kimi only under `/v1`. Prompt caching needs the `x-grok-conv-id` header, which the client sends; `prompt_cache_key` has no effect there. The key is a Bedrock API key (a service-specific credential for an IAM user with Bedrock access).
 
 ### Limits
 
