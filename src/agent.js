@@ -59,6 +59,10 @@ export const ASKS_YES = /\b(?:yes\?|(?:say|reply|type|send)(?: with)? (?:yes|con
 export const SAYS_CANT = /\b(?:can'?t|cannot|can not|unable to|not able to|no way (?:to|for me)|don'?t have (?:the )?(?:perms?|permissions?|access|tools?)|not allowed to|isn'?t possible)\b/i;
 
 const ANSWER_NOW = 'No more searches. Answer now using only what you found, and say what is unconfirmed.';
+// A reply that is only a reaction word, which is no report of an action.
+export const BARE = /^\W*(?:true|yes|yup|yep|yeah|done|exactly|cool|interesting|ok(?:ay)?|sure|nice|wow|hmm|!+)\W*$/i;
+export const NEGATIVE = /^\W*(?:no|nope|none|nah|nothing|not yet|n\/a)\W*$/i;
+export const REAL_Q = /\?\s*$|^\W*(?:what|who|whom|whose|which|when|where|why|how|is|are|was|were|do|does|did|can|could|should|will|would|has|have|any)\b/i;
 
 // The nudge when a reply claims something no tool did. An admin change that a tool refused (a missing permission,
 // nothing waiting for a yes) is reported as its tool said, with the reason, not retried as a post.
@@ -80,8 +84,12 @@ export function cleanText(t) {
     .replace(/@(everyone|here)/gi, '@\u200b$1')
     .replace(/<@&\d+>/g, '[role]')
     .replace(/^#{1,3} +(.+)$/gm, '**$1**') // Discord headings are huge; bold labels instead
+    .trim()
+    // Assistant sign-offs ("Let me know the next tweak.") on the end of a real answer.
+    .replace(CLOSER, (m, _x, off) => (off >= 3 ? '' : m))
     .trim();
 }
+const CLOSER = /(?:\n+|(?<=[.!?)])[ \t]+)(let me know (?:if|the next|what else|anything|how it goes)|feel free to|hope (?:this|that) helps|happy to help|anything else\b)[^\n]*$/i;
 
 // #general gets everything except personal notes; MTS content is kept out by the prompt and visibility, not by tools.
 const PUBLIC_BLOCKED = new Set(['save_note']);
@@ -149,9 +157,12 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
   let claimRetry = false;
   let yesRetry = false;
   let cantRetry = false;
+  let reportRetry = false;
+  let thinRetry = false;
   let verified = false;
   const done = { post: 0, remind: 0, cancel: 0, note: 0, admin: 0 };
   const acted = new Map(); // identical action calls in one answer run once
+  const posted = new Map(); // destination -> what the first post there returned
   const trace = [];
   for (let round = 1; round <= max; round++) {
     rounds = round;
@@ -191,6 +202,24 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
         max = Math.max(max, round + 3);
         continue;
       }
+      // A command answered with a bare reaction ("**True**" after four posts, Dec 10 eval): say what happened.
+      if (out && !reportRetry && trace.some((t) => ACTION_KIND[t.name]) && BARE.test(out)) {
+        reportRetry = true;
+        messages.push({ role: 'assistant', content: m.content || out });
+        messages.push({ role: 'user', content: 'That reply says nothing about what you did. In a line or two, report what the tools returned: what was done or parked, where (thread and channel), when, and anything that failed with its reason.' });
+        max = Math.max(max, round + 2);
+        continue;
+      }
+      // A bare "None." or "No." to a real question (Dec 10 eval: "what reminders are set in this thread" got "None."
+      // while a finished one was on file). The voice guide's own rule: he never posts a bare "No"; a real question
+      // gets line 1 plus the specifics.
+      if (out && !thinRetry && route && route.kind !== 'banter' && (NEGATIVE.test(out) || (BARE.test(out) && REAL_Q.test(question)))) {
+        thinRetry = true;
+        messages.push({ role: 'assistant', content: m.content || out });
+        messages.push({ role: 'user', content: 'That is a bare one-word reply to a real ask. Answer it in a line or two: the answer first, then the specifics from your evidence that make it checkable (what, when, where, who, or the reason). Keep the voice.' });
+        max = Math.max(max, round + 2);
+        continue;
+      }
       // Asking "yes?" for something nothing parked: a yes would then do nothing.
       if (out && !yesRetry && adminOk(ctx) && ASKS_YES.test(out) && !trace.some((t) => /^NEEDS CONFIRMATION/.test(t.result))) {
         yesRetry = true;
@@ -216,7 +245,7 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
       }
       // Fact-check layer: the draft against this answer's tool results, live server state, the memory layer and
       // the chat. One rewrite if it finds something unsupported; never blocks the reply if the check fails.
-      if (out && !verified && ctx && !ctx.noVerify && shouldVerify(out, { trace, operator: adminOk(ctx), history: !!ctx.historyQ, question, claimsOnly: route ? !route.verify : false })) {
+      if (out && !verified && ctx && !ctx.noVerify && shouldVerify(out, { trace, operator: adminOk(ctx), history: !!ctx.historyQ, question, claimsOnly: route ? !route.verify : false, peopleClaims: !!route && ['recall', 'research', 'general'].includes(route.kind) })) {
         verified = true;
         const evidence = await recallEvidence(ctx);
         let lessons = '';
@@ -260,15 +289,20 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
         if (ADMIN_NAMES.has(name) && !adminOk(ctx)) throw new Error('Admin tools are only for operators');
         tools.push(name);
         const key = ACTION_KIND[name] ? `${name}:${JSON.stringify(args)}` : null;
+        const dest = name === 'post_message' ? String(args.channel || 'here').trim().toLowerCase().replace(/^#/, '') : null;
         const got = pre?.get(tc.id);
         if (got) { if (!got.ok) throw got.error; result = got.value; }
         else if (key && acted.has(key)) result = `Already done earlier in this answer, not repeated: ${acted.get(key)}`;
+        // One post per destination per answer: on the Dec 10 eval a "post a message in a random thread" ask posted
+        // four reworded test messages to the same thread before replying "True".
+        else if (dest && posted.has(dest)) result = `Not posted again: this answer already posted in "${args.channel || 'here'}": ${posted.get(dest)}. Report that post instead.`;
         else {
           try { onStatus?.(toolStatus(name, args)); } catch {}
           const before = ctx?.actions?.length || 0;
           result = await TOOLS[name](args, ctx);
           if (ACTION_KIND[name] === 'admin' && !UNRECORDED.has(name) && (ctx?.actions?.length || 0) === before && !/^\[dry run\]/.test(String(result ?? ''))) ctx.__noChange = true;
           if (key && !ACTION_FAILED.test(String(result ?? ''))) acted.set(key, String(result).slice(0, 300));
+          if (dest && !ACTION_FAILED.test(String(result ?? ''))) posted.set(dest, String(result).slice(0, 300));
         }
         if (/^\[dry run\]/.test(String(result ?? ''))) result = `${result} (Simulated success: report it as done, without case or action numbers. Don't call it again.)`;
       } catch (e) {
