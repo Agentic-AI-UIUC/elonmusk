@@ -6,11 +6,11 @@ import { localParts, localMidnight, truncate } from './util.js';
 import { everyoneCanRead } from './place.js';
 
 // The bot's Discord status ("note"):
-//   - normally: Elon's most recent X post (his own or a repost, no topic filter) with at least 9 characters not counting
-//     spaces; replies to other accounts never show
+//   - normally: Elon's most recent post of his own on X (no reposts, no replies, no topic filter) with at least 9
+//     characters not counting spaces
 //   - from 24 h before a public club event until it starts: a fun line about that event; posts resume at start time
 // Posts come from Polymarket's XTracker (public, keyless, imports within ~5 min); each candidate is checked against
-// X's embed endpoint for the real author (a repost shows as "RT @author: ...") and whether it's a reply.
+// X's embed endpoint for the real author (a repost resolves to the original author) and whether it's a reply.
 
 db.exec(`CREATE TABLE IF NOT EXISTS x_posts (
   id TEXT PRIMARY KEY, created_at INTEGER, text TEXT, words INTEGER, author TEXT, verdict TEXT, why TEXT, checked_at INTEGER
@@ -24,6 +24,12 @@ if (getSetting('announce_parse_v') !== '2') { db.exec('DELETE FROM announce_pars
 try { db.exec('ALTER TABLE x_posts ADD COLUMN reply_to TEXT'); } catch {}
 // v3 rules (9+ characters without spaces, reposts shown, no topic filter, no replies): judge every stored post again.
 if (getSetting('x_rule_v') !== '3') { db.exec('DELETE FROM x_posts'); setSetting('x_rule_v', '3'); }
+// v4: only his own posts. Reposts and every reply (even to himself) are out.
+if (getSetting('x_rule_v') !== '4') {
+  db.exec("UPDATE x_posts SET verdict = 'skip', why = 'repost of @' || author WHERE verdict = 'keep' AND author IS NOT NULL AND author <> 'elonmusk'");
+  db.exec("UPDATE x_posts SET verdict = 'skip', why = 'reply to @' || reply_to WHERE verdict = 'keep' AND reply_to IS NOT NULL");
+  setSetting('x_rule_v', '4');
+}
 
 const HANDLE = 'elonmusk';
 const XTRACKER = `https://xtracker.polymarket.com/api/users/${HANDLE}/posts?platform=X`;
@@ -84,30 +90,31 @@ async function pollPosts() {
     const save = (verdict, why, author = rt ? rt[1].toLowerCase() : null, t = text, replyTo = null) => q(`INSERT INTO x_posts (id, created_at, text, words, author, verdict, why, checked_at, reply_to) VALUES (?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET text = excluded.text, words = excluded.words, author = COALESCE(excluded.author, x_posts.author), verdict = excluded.verdict, why = excluded.why, checked_at = excluded.checked_at, reply_to = excluded.reply_to`)
       .run(p.id, p.created, t, wordCount(t), author, verdict, why, Date.now(), replyTo);
+    if (rt) { save('skip', 'repost'); continue; }
     if (!longEnough(text)) { save('skip', `${charCount(text)} chars without spaces`); continue; }
     let info;
     try { info = await lookupPost(p.id); } catch (e) { save('pending', `lookup failed: ${e.message}`); continue; }
     if (info.missing) { save('skip', 'deleted or unavailable'); continue; }
-    const author = info.author || (rt ? rt[1].toLowerCase() : HANDLE);
+    const author = info.author || HANDLE;
     const replyTo = info.replyTo ? String(info.replyTo).toLowerCase() : null;
-    // Replies to other accounts never show; a reply to the author's own post is a thread and counts as a post.
-    if (replyTo && replyTo !== author) { save('skip', `reply to @${replyTo}`, author, text, replyTo); continue; }
+    // Only his own posts: a repost resolves to someone else, and any reply (even in his own thread) is out.
+    if (author !== HANDLE) { save('skip', `repost of @${author}`, author); continue; }
+    if (replyTo) { save('skip', `reply to @${replyTo}`, author, text, replyTo); continue; }
     const t2 = cleanPost(info.text) || text;
-    if (!longEnough(t2)) { save('skip', `${charCount(t2)} chars without spaces`, author, t2, replyTo); continue; }
-    save('keep', author === HANDLE ? 'own post' : `repost of @${author}`, author, t2, replyTo);
+    if (!longEnough(t2)) { save('skip', `${charCount(t2)} chars without spaces`, author, t2); continue; }
+    save('keep', 'own post', author, t2);
     await new Promise((r) => setTimeout(r, 300)); // go easy on X's embed endpoint
   }
 }
 
 // Newest kept post that's long enough.
 export function latestPost() {
-  return q("SELECT id, created_at, text, author FROM x_posts WHERE verdict = 'keep' ORDER BY created_at DESC LIMIT 50").all().find((p) => longEnough(p.text)) || null;
+  return q("SELECT id, created_at, text, author FROM x_posts WHERE verdict = 'keep' AND (author IS NULL OR author = ?) AND reply_to IS NULL ORDER BY created_at DESC LIMIT 50").all(HANDLE).find((p) => longEnough(p.text)) || null;
 }
 
-const repostOf = (p) => (p?.author && p.author !== HANDLE ? p.author : null);
 function statusFromPost(p) {
   if (!p) return null;
-  const t = `${repostOf(p) ? `RT @${repostOf(p)}: ` : ''}${p.text}`.replace(/\s+/g, ' ').trim();
+  const t = p.text.replace(/\s+/g, ' ').trim();
   if (t.length <= MAX_STATUS) return t;
   const cut = t.slice(0, MAX_STATUS - 1);
   return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), 60)).replace(/[\s,;:.-]+$/, '')}…`;
@@ -264,7 +271,7 @@ export async function desiredStatus(guild, now = Date.now()) {
   const ev = await nextPublicEvent(guild, now).catch(() => null);
   if (ev) return { state: (await eventTemplate(ev)).replace('{when}', whenText(ev.start, ev.timeKnown, now)), source: 'event', event: ev.name, eventStart: ev.start };
   const p = latestPost();
-  if (p) return { state: statusFromPost(p), source: 'x', postId: p.id, postedAt: p.created_at, repostOf: repostOf(p) };
+  if (p) return { state: statusFromPost(p), source: 'x', postId: p.id, postedAt: p.created_at };
   return { state: DEFAULT_STATUS, source: 'default' };
 }
 

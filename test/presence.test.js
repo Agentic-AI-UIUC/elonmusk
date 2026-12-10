@@ -21,7 +21,7 @@ test('length is counted on the text as shown', () => {
   assert.equal(cleanPost('Rockets &amp; robots'), 'Rockets & robots');
 });
 
-test('polling keeps posts and reposts of any topic, and skips replies and short posts', async () => {
+test('polling keeps only his own posts, any topic, and skips reposts, replies and short posts', async () => {
   const now = Date.now();
   const feed = [
     { platformId: '2000000000000000001', createdAt: new Date(now - 60e3).toISOString(), content: 'Totally agree with this' }, // a reply
@@ -29,12 +29,15 @@ test('polling keeps posts and reposts of any topic, and skips replies and short 
     { platformId: '2000000000000000003', createdAt: new Date(now - 180e3).toISOString(), content: 'The election was rigged, says someone' }, // a repost
     { platformId: '2000000000000000004', createdAt: new Date(now - 240e3).toISOString(), content: 'Starship flies again' },
     { platformId: '2000000000000000005', createdAt: new Date(now - 300e3).toISOString(), content: 'and a second part of my thread' }, // reply to himself
+    { platformId: '2000000000000000006', createdAt: new Date(now - 360e3).toISOString(), content: 'RT @someone: an old style repost here' },
+    { platformId: '2000000000000000007', createdAt: new Date(now - 420e3).toISOString(), content: 'Voting is a civic duty for everyone' }, // political, his own
   ];
   const embeds = {
     '2000000000000000001': { user: { screen_name: 'elonmusk' }, text: '@someone Totally agree with this', in_reply_to_screen_name: 'someone' },
     '2000000000000000003': { user: { screen_name: 'SomeAccount' }, text: 'The election was rigged, says someone' },
     '2000000000000000004': { user: { screen_name: 'elonmusk' }, text: 'Starship flies again https://t.co/x' },
     '2000000000000000005': { user: { screen_name: 'elonmusk' }, text: 'and a second part of my thread', in_reply_to_screen_name: 'elonmusk' },
+    '2000000000000000007': { user: { screen_name: 'elonmusk' }, text: 'Voting is a civic duty for everyone' },
   };
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
@@ -47,11 +50,12 @@ test('polling keeps posts and reposts of any topic, and skips replies and short 
   const v = Object.fromEntries(q('SELECT id, verdict, why FROM x_posts').all().map((r) => [r.id.slice(-1), `${r.verdict}: ${r.why}`]));
   assert.equal(v['1'], 'skip: reply to @someone');
   assert.equal(v['2'], 'skip: 8 chars without spaces');
-  assert.equal(v['3'], 'keep: repost of @someaccount');
+  assert.equal(v['3'], 'skip: repost of @someaccount');
   assert.equal(v['4'], 'keep: own post');
-  assert.equal(v['5'], 'keep: own post', 'a thread continuation is a post');
+  assert.equal(v['5'], 'skip: reply to @elonmusk', 'a reply in his own thread is still a reply');
+  assert.equal(v['6'], 'skip: repost');
+  assert.equal(v['7'], 'keep: own post', 'no topic filter');
   const p = latestPost();
-  assert.equal(p.id, '2000000000000000003', 'the newest kept post, even a political repost');
-  assert.equal(_test.statusFromPost(p), 'RT @someaccount: The election was rigged, says someone');
-  assert.equal(_test.statusFromPost({ text: 'Starship flies again', author: 'elonmusk' }), 'Starship flies again');
+  assert.equal(p.id, '2000000000000000004', 'the newest of his own posts');
+  assert.equal(_test.statusFromPost(p), 'Starship flies again');
 });

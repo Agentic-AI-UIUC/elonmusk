@@ -82,7 +82,7 @@ Operators can see and steer it in chat through the `self_review` tool: list what
 
 ## Status line (`presence.js`)
 
-Posts come from Polymarket's public XTracker API, which covers his own posts, quote posts and reposts. A post qualifies if it has at least 9 characters not counting spaces, measured on the text as shown (links and leading reply handles removed). X's embed endpoint gives each post's real author and whether it's a reply: replies to other accounts never show, and a repost shows as "RT @author: ...". There is no topic filter. The newest qualifying post becomes the status, cut to Discord's 128-character limit. Events come from the server's Events tab plus dated events the LLM pulls out of #announcements. From 24 hours before a public event until it starts, the status is a short teaser for it.
+Posts come from Polymarket's public XTracker API. Only his own posts count: X's embed endpoint gives each post's real author and whether it's a reply, so reposts and replies (even in his own threads) are skipped. A post also needs at least 9 characters not counting spaces, measured on the text as shown (links and leading handles removed). There is no topic filter. The newest qualifying post becomes the status, cut to Discord's 128-character limit. Events come from the server's Events tab plus dated events the LLM pulls out of #announcements. From 24 hours before a public event until it starts, the status is a short teaser for it.
 
 ## Math (`math.js`)
 
