@@ -92,3 +92,13 @@ test('eval misroutes stay fixed', () => {
   assert.match(routeAsk('what are the most useful things shared in this channel?', { place: pub }).why, /history/);
   assert.equal(routeAsk('tell me a joke', { place: pub, recent: 'Ada: who was the guy from yesterday' }).kind, 'banter', 'an old vague line in the chat does not turn a joke into a history read');
 });
+
+test('news about outside companies goes to the web, even with history words', () => {
+  const pub = { public: true };
+  const mts = { public: false };
+  assert.equal(routeAsk('did starship fly this week', { place: mts }).kind, 'web');
+  assert.equal(routeAsk('did openai ship anything today', { place: pub }).kind, 'web');
+  assert.equal(routeAsk('what did tesla announce yesterday', { place: pub }).kind, 'web');
+  assert.notEqual(routeAsk('did we ship the openai integration this week', { place: mts }).kind, 'web', 'our own work stays on the history path');
+  assert.equal(routeAsk('space x is a cringe company', { place: pub }).kind, 'banter');
+});

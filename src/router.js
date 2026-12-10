@@ -64,6 +64,8 @@ const RESEARCH = /\b(?:catch (?:me )?up|recap|summari[sz]e|summary|digest|tl;?dr
 const TASK = /\b(?:remind(?:er)?s?|schedul\w*|nag|every (?:day|morning|night|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d+ ?(?:h|hours?|min|minutes?))|daily|weekly|recurring|cancel (?:the |that |my )?(?:reminder|nag)|(?<!\b(?:did|they|he|she|who|we|i|you|u|people|someone)\s)(?:post|send) (?:this|that|it|a message|in|to)|ping (?:@?\w+ )?(?:in|at|every|tomorrow|tonight)|(?:remember|note) that (?:i|my)|save (?:a )?note)\b/i;
 
 const WEB = /https?:\/\/(?!(?:ptb\.|canary\.)?discord(?:app)?\.com)|\b(?:latest|news|today'?s|this morning|right now|currently|current (?:price|version|ceo|state)|stock|share price|price of|market cap|score|standings|weather|released?|launch(?:ed|es)?|announced?|just dropped|new model|benchmark|leaderboard|trending|search (?:the )?(?:web|internet)|google it|look (?:it )?up|on (?:x|twitter|hacker news|arxiv|reddit)|paper on|papers on|arxiv)\b/i;
+const NEWSY = /\b(?:this (?:week|month|year|morning)|today|tonight|yesterday|recently|lately|so far|yet|fl(?:y|ew|own|ying|ights?)|launch\w*|ship(?:ped|s)?|drop(?:ped|s)?|release\w*|announce\w*|unveil\w*|went public|ipo|earnings|price|stock)\b/i;
+const OURS = /\b(?:we|we're|our|ours|us|club|server|channel|thread|chat|here|mts|fdes?|board|exec)\b/i;
 const EXTERNAL = /\b(?:openai|anthropic|claude|gpt|chatgpt|gemini|grok|xai|x\.ai|meta|llama|deepseek|mistral|nvidia|tesla|spacex|starship|neuralink|apple|google|microsoft|amazon|aws|bedrock|elevenlabs|replit|lovable|cursor|uiuc|illinois|nasa|bitcoin|crypto|ai|model|llm)\b/i;
 
 const CODE = /```|\b(?:write|implement|code|debug|fix|refactor|optimi[sz]e|translate|convert|regex|sql|python|javascript|typescript|java|c\+\+|rust|golang|react|node|function|class|algorithm|leetcode|big[- ]?o|complexity|compile|stack ?trace|traceback|exception|segfault|error:|derive|integral|derivative|proof|prove|solve|equation|matrix|probability|calculate|compute|evalu?l?ate|simplify|sigma|summation|binomial|choose|inclusion[- ]exclusion|combinatorics?|series|limit of|explain (?:how|what|why)|how does (?:a |an |the )?\w+ work|what is (?:a |an )?(?!our|the club|this)\w+)\b|\(-?1\)\s*\^|\b\d+\s*[+*/^]\s*\d+/i;
@@ -92,6 +94,9 @@ export function routeAsk(question, { images = 0, operator = false, adminAsk = fa
   else if (FAVOR.test(t)) { kind = 'banter'; why.push('asks for a favor'); }
   else if (REACTION.test(t) || SMALLTALK.test(t)) { kind = 'banter'; why.push('reaction or small talk'); }
   else if (WEB.test(t) && (EXTERNAL.test(t) || /https?:\/\//.test(t) || !SERVERISH.test(t))) { kind = 'web'; why.push('current or outside facts'); }
+  // "did starship fly this week": an outside company plus a recent time is news, even though "this week" also
+  // reads as server history (live test, Dec 10: it took the history path, 33 s and $0.64, instead of the web).
+  else if (EXTERNAL.test(t) && NEWSY.test(t) && !OURS.test(t)) { kind = 'web'; why.push('news about an outside company'); }
   else if (JAB.test(t) && t.length <= 120 && !HISTORY.test(t) && !VAGUE.test(t)) { kind = 'banter'; why.push('jab or vibe'); }
   else if (/^\s*who(?:'s| is| was)\s+(?!(?:that|this|he|she|they|him|her|it|the|a|an|our|your|ur|u|you|we|us|them|those|these|there|here)\b)@?[\w.-]+(?:\s+[\w.-]+)?\s*\??\s*$/i.test(t)) { kind = 'lookup'; why.push('who is someone'); }
   else if (!VAGUE.test(t) && !HISTORY.test(t) && LOOKUP.test(t) && t.length <= 100 && SERVERISH.test(t)) { kind = 'lookup'; why.push('simple lookup'); }
