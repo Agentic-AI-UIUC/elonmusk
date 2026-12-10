@@ -10,6 +10,7 @@ test('fact-check flags stand only for contradictions, unbacked actions, leaks an
     'Ada built it. Posted Dec 9 in #general -> nothing in the evidence supports any of this (no mention of Ada)',
     'The category override for Grace before the sync fix -> nothing in the provided chat history or tool results shows any request to change it',
     'Dec 12 build night -> no record of a Dec 12 event in EVENTS',
+    '#staff (text) and one voice channel -> live server state lists only #staff under the category; no voice channel mentioned anywhere in the evidence',
   ];
   const keep = [
     'Linus is FDE II -> contradicted by live roles (he holds FDE I)',

@@ -28,7 +28,7 @@ Reply with JSON only, no prose: {"verdict":"ok"} or {"verdict":"fix","issues":["
 // in its evidence), and on the Dec 10 eval every "nothing supports X" flag on a fact was wrong: a real voice channel,
 // a real builder, a real request in the thread got rewritten out. So a flag stands only if it reports a contradiction, an
 // action no tool shows, a channel the audience can't read, or a bot/AI self-claim.
-const MISSING = /\bnothing\b[^.;]{0,60}?\b(?:supports?|shows?|mentions?|backs?|confirms?|lists?|indicates?|says?)\b|\bno\b[^.;]{0,30}?\b(?:evidence|mention|support|record|source|sign|trace)\b|\bnot (?:supported|mentioned|listed|shown|present|in the evidence|found|backed)\b|\bunsupported\b|\bisn'?t (?:listed|mentioned|supported|shown)\b|\b(?:does ?n[o']t|do ?n[o']t) (?:mention|show|list|support|include)\b/i;
+const MISSING = /\bnothing\b[^.;]{0,60}?\b(?:supports?|shows?|mentions?|backs?|confirms?|lists?|indicates?|says?)\b|\bno\b[^.;]{0,40}?\b(?:evidence|mention\w*|support\w*|record|source|sign|trace|listed|shown|present)\b|\bnot (?:supported|mentioned|listed|shown|present|in the evidence|found|backed)\b|\bunsupported\b|\bisn'?t (?:listed|mentioned|supported|shown)\b|\b(?:does ?n[o']t|do ?n[o']t) (?:mention|show|list|support|include)\b|\b(?:lists?|shows?|has|have|contains?) only\b|\bonly (?:lists?|shows?)\b/i;
 // Claims about the bot itself: an action it says it took, what it is, or a channel the audience can't open.
 const SELF = /\b(?:i|i'?ve|i'?ll|i'?m|me|my|done|reminders?|scheduled|created|granted|assigned|cancell?ed|saved|deleted|removed|bot|an ai|assistant|model|claude|gpt)\b/i;
 export function holdsUp(issue) {
