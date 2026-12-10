@@ -300,11 +300,9 @@ Result: no secrets had been pushed, but internal names and notes had, so they we
 | 9:53 PM | For the status, instead of his latest post with two or more words, show his most recent post with at least 10 characters, spaces included. |
 | 10:05 PM | Make it 9 characters, not counting spaces. Don't filter anything out, but don't show his replies. |
 | 10:12 PM | No reposts or replies, just his posts. |
-
-Result: the status is his newest post of his own with at least 9 characters not counting spaces. Reposts and replies are skipped, there is no topic filter, and every stored post was checked again under the new rules.
 | 10:28 PM | His status shows "Beautiful", but that's not his most recent post on X. Fix that bug. |
 
-Result: a rule-version check compared with `!==`, so every restart (and every dry run) re-ran an old migration that wiped the stored posts, and the status fell back to an older post while they refilled. Versions now only move forward, with a test that a restart keeps the stored posts.
+Result: the status is his newest post of his own with at least 9 characters not counting spaces. Reposts and replies are skipped, there is no topic filter, and every stored post was checked again under the new rules. The "Beautiful" bug: a rule-version check compared with `!==`, so every restart (and every dry run) re-ran an old migration that wiped the stored posts, and the status fell back to an older post while they refilled. Versions now only move forward, with a test that a restart keeps the stored posts.
 
 ### The restructure (Dec 9 evening)
 
