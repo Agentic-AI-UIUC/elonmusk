@@ -11,6 +11,9 @@ test('fact-check flags stand only for contradictions, unbacked actions, leaks an
     'The category override for Grace before the sync fix -> nothing in the provided chat history or tool results shows any request to change it',
     'Dec 12 build night -> no record of a Dec 12 event in EVENTS',
     '#staff (text) and one voice channel -> live server state lists only #staff under the category; no voice channel mentioned anywhere in the evidence',
+    'Ada and Grace won best project -> their names appear nowhere in evidence',
+    'Build night on Feb 3 or Feb 10 -> specific dates appear nowhere in the evidence',
+    'Linus demos Friday -> the date does not appear in the evidence',
   ];
   const keep = [
     'Linus is FDE II -> contradicted by live roles (he holds FDE I)',
@@ -22,6 +25,8 @@ test('fact-check flags stand only for contradictions, unbacked actions, leaks an
     'Applications open Jan 18 -> evidence says January 18, 2027',
     'Ada said "we ship Friday" -> nothing supports this quote',
     'see https://example.com/report -> nothing supports this link',
+    'see https://example.com/notes -> this link appears nowhere in the evidence',
+    'I scheduled it for 9 AM -> appears nowhere in the evidence',
   ];
   for (const i of drop) assert.equal(holdsUp(i), false, i);
   for (const i of keep) assert.equal(holdsUp(i), true, i);
@@ -49,6 +54,7 @@ const SYSTEM = [
   '=== SERVER ROLES (live) ===\n- fde ii: @adalove, @linus\n=== END SERVER ROLES ===',
   '=== ARCHIVE (3 messages from the internal channels everyone here can read; refs like m412 are citable) ===\n## #team-chat (2 msgs)\nm1 [Dec 9 22:14] Grace: spring logo is the blue one, decided\nm2 [Dec 9 22:20] Linus: ok shipping the voice integration Friday\n## thread "logos" in #team-chat (1 msgs)\nm3 [Dec 8 10:00] Ada: unrelated chatter about lunch plans today\n=== END ARCHIVE ===',
   'Facts set by the admins (canon; these beat anything inferred from chat history):\n- president: Grace',
+  '- Your question limits (people mean these when they ask about "my limit"): everyone gets 100 questions a day; MTS members get 250. Resets at midnight Central. Use the asker\'s live count at the bottom of this prompt.',
   'Style samples for this reply: "True"',
 ].join('\n\n');
 
@@ -57,6 +63,7 @@ test('the fact-check reads the small blocks whole and only the archive lines the
   assert.match(p.stable, /CLUB STRUCTURE[\s\S]*Jan 18, 2027/);
   assert.match(p.stable, /SERVER ROLES[\s\S]*@adalove/);
   assert.match(p.stable, /Facts set by the admins[\s\S]*president: Grace/);
+  assert.match(p.stable, /=== BOT SETTINGS \(live config\) ===\n- Your question limits[^\n]*MTS members get 250/, 'the bot\'s own limits are evidence, so an old value in chat can\'t win');
   assert.match(p.matched, /\[#team-chat\] m1 \[Dec 9 22:14\] Grace: spring logo/);
   assert.ok(!/lunch plans/.test(p.matched), 'lines that share nothing with the draft stay out');
   assert.ok(!/Voice rules|Style samples/.test(p.stable + p.matched), 'voice rules and samples are not evidence');

@@ -6,6 +6,8 @@ const { q, setSetting } = await import('../src/db.js');
 const { visibleFacts, visibleNotes, sourceAllowed } = await import('../src/scope.js');
 const { lessonsFor } = await import('../src/learning.js');
 const { systemPrompt } = await import('../src/prompt.js');
+const { evidencePack } = await import('../src/verify.js');
+const { cfg } = await import('../src/config.js');
 await seedChannels(q);
 
 const now = Date.now();
@@ -59,4 +61,12 @@ test('prompts: exec content never reaches MTS or #general', () => {
   assert.ok(exec.includes('EXEC-LESSON') && exec.includes('MTS-BRIEFING-TEXT'));
   assert.ok(!small.includes('MTS-BRIEFING-TEXT'), 'a private place without all of MTS got the MTS briefing');
   assert.ok(!exec.includes('RETIRED-LESSON'));
+});
+
+test("the fact-check gets the bot's live question limits from the real prompt in every tier", () => {
+  for (const p of [places.general, places.mts, places.exec]) {
+    const pack = evidencePack(systemPrompt({ place: p, mode: p.mode, asker: { id: '1', name: 'Tester' } }), 'You get 250 a day.', 'what is my limit?');
+    assert.match(pack.stable, /=== BOT SETTINGS \(live config\) ===\n- Your question limits/, p.label);
+    assert.ok(pack.stable.includes(`MTS members get ${cfg.perUserDailyLimit}`) && pack.stable.includes(`everyone gets ${cfg.publicPerUserDailyLimit}`), p.label);
+  }
 });

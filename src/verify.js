@@ -20,6 +20,7 @@ Flag a claim only if:
 - the evidence holds something that clearly changes the answer and the draft ignores it (for example a newer decision), or
 - it names or quotes a channel, thread or conversation that the audience of this place can't read (the EVIDENCE only holds what they can read), or
 - it claims to be a bot, an AI or an assistant, or names a model other than Grok as what it runs on.
+The BOT SETTINGS block is the bot's live config (its question limits). It beats anything said about them in chat or the archive, including the bot's own earlier replies, which may quote old values.
 Discord rule to apply: kick, ban, timeout, manage roles, manage server and administrator are server-wide powers that only a role's own permissions grant. A channel or category override can't give them, so "role X can kick or ban" is contradicted when the live state lists no such role-level power for X (and no Administrator).
 The evidence is incomplete: long lists get cut, the writer may have read messages you can't see, and the live state shows only part of each role's permissions and of the channel list. "Not listed" or "nothing mentions it" is not a contradiction, so never flag a name, role, permission, channel or decision only for missing support. When unsure, don't flag. Don't flag general knowledge, web facts from tool results, opinions or wording.
 
@@ -29,7 +30,8 @@ Reply with JSON only, no prose: {"verdict":"ok"} or {"verdict":"fix","issues":["
 // in its evidence), and on the Dec 10 eval every "nothing supports X" flag on a fact was wrong: a real voice channel,
 // a real builder, a real request in the thread got rewritten out. So a flag stands only if it reports a contradiction, an
 // action no tool shows, a channel the audience can't read, or a bot/AI self-claim.
-const MISSING = /\bnothing\b[^.;]{0,60}?\b(?:supports?|shows?|mentions?|backs?|confirms?|lists?|indicates?|says?)\b|\bno\b[^.;]{0,40}?\b(?:evidence|mention\w*|support\w*|record|source|sign|trace|listed|shown|present)\b|\bnot (?:supported|mentioned|listed|shown|present|in the evidence|found|backed)\b|\bunsupported\b|\bisn'?t (?:listed|mentioned|supported|shown)\b|\b(?:does ?n[o']t|do ?n[o']t) (?:mention|show|list|support|include)\b|\b(?:lists?|shows?|has|have|contains?) only\b|\bonly (?:lists?|shows?)\b/i;
+// "Appears nowhere in the evidence" is the CHECK prompt's own wording, so the checker uses it for missing support too.
+const MISSING = /\bnowhere\b|\b(?:does ?n[o']t|do ?n[o']t|never) appear\b|\babsent from\b|\bnothing\b[^.;]{0,60}?\b(?:supports?|shows?|mentions?|backs?|confirms?|lists?|indicates?|says?)\b|\bno\b[^.;]{0,40}?\b(?:evidence|mention\w*|support\w*|record|source|sign|trace|listed|shown|present)\b|\bnot (?:supported|mentioned|listed|shown|present|in the evidence|found|backed)\b|\bunsupported\b|\bisn'?t (?:listed|mentioned|supported|shown)\b|\b(?:does ?n[o']t|do ?n[o']t) (?:mention|show|list|support|include)\b|\b(?:lists?|shows?|has|have|contains?) only\b|\bonly (?:lists?|shows?)\b/i;
 // Claims about the bot itself: an action it says it took, what it is, or a channel the audience can't open.
 const SELF = /\b(?:i|i'?ve|i'?ll|i'?m|me|my|done|reminders?|scheduled|created|granted|assigned|cancell?ed|saved|deleted|removed|bot|an ai|assistant|model|claude|gpt)\b/i;
 export function holdsUp(issue) {
@@ -144,6 +146,9 @@ export function evidencePack(system, draft, question) {
   }
   const adminFacts = String(system || '').match(/Facts set by the admins[^\n]*\n(?:- [^\n]*\n?)+/)?.[0];
   if (adminFacts) whole.push(truncate(adminFacts.trim(), 4000));
+  // The bot's own question limits, from its config, so an old value quoted in chat can't win over the live one.
+  const settings = String(system || '').match(/^- Your question limits[^\n]*/m)?.[0];
+  if (settings) whole.push(`=== BOT SETTINGS (live config) ===\n${settings}`);
   return { stable: whole.join('\n\n'), matched: matched.join('\n\n') };
 }
 
