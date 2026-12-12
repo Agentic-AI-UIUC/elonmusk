@@ -13,6 +13,7 @@ import { ADMIN_TOOLS } from './admin.js';
 import { self_review } from './learning.js';
 import { ADMIN_PLUS_TOOLS, PUBLIC_PLUS_TOOLS } from './admin-plus.js';
 import { startRecall } from './recall.js';
+import { notion_find, notion_edit } from './notion.js';
 
 // ---------- semantic memory (on-box embeddings, see memory.js) ----------
 
@@ -609,6 +610,26 @@ export const TOOL_SCHEMAS = [
   fn('search_docs', 'Keyword search across every internal doc shared in the server (Notion, Google Docs, Slides, Wispr notes). Returns matching passages with the doc link.', {
     query: str('Keywords.'), limit: { type: 'integer', description: 'Max passages, default 8.' },
   }, ['query']),
+  fn('notion_find', 'Live read of the Notion databases shared here (task dashboards and trackers): each row with its columns, the column types and their options, and whether you can edit it. query narrows to rows matching a task ID (UIUC-2), a title or words from it; status keeps rows with that status. Fresher than read_doc: use it for "what is X\'s status right now" and to find the exact row before an edit.', {
+    doc: str('Optional: the doc link or title from DOCS (default: every Notion doc shared here).'),
+    database: str('Optional: database name when a doc has several.'),
+    query: str('Optional: a task ID, title or distinctive words.'),
+    status: str('Optional: only rows with this status.'),
+    limit: { type: 'integer', description: 'Max rows (default 25).' },
+  }),
+  fn('notion_edit', 'Change a Notion doc shared here, as the club\'s Notion account. update: set columns on one row: row = its task ID (UIUC-2), title or distinctive words, or link; set = {"Status": "Done"} with any column by name (status and select take existing options, and words like complete/finished/merged map to Done; also text, numbers, dates, checkboxes, URLs, multi-select lists). create: add a row (title, set). comment: comment on a row or page (text). append: add lines to the end of a row\'s page or a doc page (text; "- " bullets, "[ ] " to-dos, "# " headings). replace_text: swap find for replace on a page. undo: reverse your last Notion edit here (or edit_id). history: your recent Notion edits here. Returns old -> new as Notion shows it after the write, with an edit number; a result starting "Not done" changed nothing.', {
+    action: str('update (default) | create | comment | append | replace_text | undo | history'),
+    row: str('The row: task ID (UIUC-2), its title or distinctive words, or its Notion link.'),
+    set: { type: 'object', description: 'Columns to set, by name, e.g. {"Status": "Done"} or {"Assignee": "Ada", "Due Date": "2026-12-18"}.', additionalProperties: true },
+    doc: str('Optional: which Notion doc (link or title from DOCS). Default: every Notion doc shared here.'),
+    database: str('Optional: database name when a doc has several.'),
+    title: str('create: the new row\'s title.'),
+    text: str('comment / append: the text.'),
+    find: str('replace_text: the text to find.'),
+    replace: str('replace_text: the new text.'),
+    all: { type: 'boolean', description: 'replace_text: change every match.' },
+    edit_id: str('undo: the Notion edit number (default: your last one here).'),
+  }, ['action']),
   fn('post_message', 'Post a message right now in a channel or thread (this one or another), e.g. "test it in the standup thread", "tell #team-chat the meeting moved", "ping Ada in her thread". Only where the asker could post themselves. Write @handle to ping people. Returns the link of the posted message; if it returns "Not posted", nothing was sent.', {
     channel: str('Where: "here", a #channel, a thread name (partial is fine, e.g. "standup"), "thread name in #parent", or a channel link/id.'),
     text: str('Exactly what to post. Only what the asker asked to send; nothing else from this conversation.'),
@@ -760,7 +781,7 @@ export const ADMIN_SCHEMAS = [
 export const TOOLS = {
   deep_recall, search_messages, read_channel, list_channels, find_member, get_events, get_summaries,
   github_repos, github_read, github_search, web_search, fetch_url, read_doc, search_docs,
-  post_message, create_reminder, list_reminders, cancel_reminder, save_note,
+  post_message, create_reminder, list_reminders, cancel_reminder, save_note, notion_find, notion_edit,
   ...ADMIN_TOOLS, ...ADMIN_PLUS_TOOLS, ...PUBLIC_PLUS_TOOLS, self_review,
 };
 
@@ -803,6 +824,8 @@ export function toolStatus(name, args) {
     case 'self_review': return args.action === 'review' ? 'Reviewing my recent feedback...' : 'Checking what I\'ve learned...';
     case 'post_message': return `Posting in ${truncate(String(args.channel || 'here'), 50)}...`;
     case 'cancel_reminder': return 'Cancelling it...';
+    case 'notion_find': return 'Checking Notion...';
+    case 'notion_edit': return { create: 'Adding it to Notion...', comment: 'Commenting in Notion...', append: 'Writing it into Notion...', undo: 'Undoing it in Notion...', history: 'Checking my Notion edits...' }[args.action] || 'Updating Notion...';
     default: return 'Working on it...';
   }
 }

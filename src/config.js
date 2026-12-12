@@ -103,6 +103,13 @@ export const cfg = {
   maxRoundsMts: num(process.env.MAX_TOOL_ROUNDS_MTS, 18),
   githubOrg: process.env.GITHUB_ORG || 'Agentic-AI-UIUC',
   githubToken: process.env.GITHUB_TOKEN || '',
+  // Notion edits (notion.js): a Notion web session (secret, from SSM like the Discord token) and which account in it
+  // the bot acts as. Without a token the bot still reads public Notion docs; NOTION_WRITE=false turns edits off.
+  notion: {
+    token: (process.env.NOTION_TOKEN || '').trim(),
+    actAs: (process.env.NOTION_ACT_AS || '').trim(),
+    write: process.env.NOTION_WRITE !== 'false',
+  },
   summaryHour: num(process.env.SUMMARY_HOUR, 3),
   digestWeekday: num(process.env.DIGEST_WEEKDAY, 1), // 1 = Monday
   digestHour: num(process.env.DIGEST_HOUR, 9),

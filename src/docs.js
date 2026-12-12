@@ -371,6 +371,17 @@ export async function syncDocs({ force = false, log = console.log } = {}) {
   return stats;
 }
 
+// One doc, now (after the bot edits it, so the DOCS block and read_doc don't show the old state for hours).
+export async function refreshDoc(key) {
+  const row = q('SELECT url FROM docs WHERE key = ?').get(key);
+  if (!row?.url) return false;
+  const r = await fetchDoc(row.url);
+  if (r.error || !r.text) return false;
+  const hash = crypto.createHash('sha1').update(r.text).digest('hex');
+  q('UPDATE docs SET title = ?, text = ?, hash = ?, fetched_at = ?, ok = 1, error = NULL WHERE key = ?').run(r.title, r.text, hash, Date.now(), key);
+  return true;
+}
+
 // Cheap pass at startup: refresh where each known doc was posted, so scoping is right before the first full sync.
 export function refreshDocPlaces() {
   try {

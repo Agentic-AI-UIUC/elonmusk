@@ -150,6 +150,7 @@ Posts come from Polymarket's public XTracker API. Only his own posts count: X's 
 | `src/briefing.js` | public and MTS knowledge briefings |
 | `src/memory.js` | local embeddings and semantic search |
 | `src/docs.js` | Notion, Google and Wispr doc fetching, caching and scoping |
+| `src/notion.js` | Notion edits: live reads of shared databases, row updates, new rows, comments, page text, undo log |
 | `src/profiles.js` | member profiles from their own messages |
 | `src/people.js` | the people directory from `knowledge/people*.json` |
 | `src/roster.js` | live roles and members, @name to mention linking |

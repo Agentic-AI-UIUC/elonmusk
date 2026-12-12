@@ -10,7 +10,7 @@ import { cfg } from './config.js';
 //   recall     what was said, decided, built or planned          search first, memory layer on demand
 //   research   catch-ups and cross-channel digging              memory layer on demand + more rounds
 //   admin      server changes by an operator                    command model, admin tools, claim checks
-//   task       reminders, posts, multi-step asks                command model, tools, claim checks
+//   task       reminders, posts, Notion edits, multi-step asks  command model, tools, claim checks
 //   web        current events, prices, "latest", links          web tools, sources required
 //   code       code, math, explanations of general concepts     high effort, slim prompt
 //   image      a picture is attached                            vision model, plus memory if it's about the server
@@ -31,7 +31,8 @@ const BASE = {
   research: { effort: 'high', recall: 'tool', verify: false, slim: false, rounds: 9 },
   // Commands skip the internal archive (live state comes from tools) and check only what they claim to have done.
   admin: { effort: 'medium', recall: 'tool', verify: false, slim: false, archive: false, rounds: 8 },
-  task: { effort: 'medium', recall: 'tool', verify: false, slim: false, archive: false, rounds: 6 },
+  // Multi-step commands (find the row, check it, change it, check again, tell the thread) need room.
+  task: { effort: 'medium', recall: 'tool', verify: false, slim: false, archive: false, rounds: 10 },
   web: { effort: 'medium', recall: 'tool', verify: false, slim: true, rounds: 7 },
   code: { effort: 'high', recall: 'tool', verify: false, slim: true, rounds: 4 },
   image: { effort: 'medium', recall: 'tool', verify: false, slim: true, rounds: 4 },
@@ -58,6 +59,22 @@ const VAGUE = /\b(?:the guy|that guy|this guy|the girl|that girl|that thing|this
 // president", "when is the next event") are in the prompt's knowledge blocks, so they only read on demand.
 const HISTORY = /\b(?:(?:shared|posted|linked|dropped) (?:in|here|on)\b|what did (?:we|they|he|she|you|people|the board|everyone)|where did|did (?:we|they|anyone|someone|he|she)|who (?:built|made|said|posted|won|asked|proposed|suggested|decided|ran|organized)|land(?:ed)? on|decid\w*|agree\w*|last (?:week|time|night|meeting|semester|month)|remember (?:when|what|who)|history|recap|summar\w*|catch me up|what happened|what'?s (?:new|going on|the status|the plan|the update)|status of|update on|still (?:on|happening|planned|a thing)|follow(?:ed)? up|so far|earlier today|yesterday|this week)\b/i;
 const QUESTION = /\?\s*$|^\s*(?:who|whom|whose|which|what|when|where|how|why|is|are|was|were|does|do|did|can|could|should|would|will|has|have|tell|give|show|list|find|explain|summari[sz]e|compare)\b/i;
+
+// Notion and task-board edits: "update the notion", "mark UIUC-2 done", "it still shows under in review, should be in
+// done" (the Dec 11 TikTok thread got routed as a history question and then as banter, and nothing changed).
+const BOARD = /\b(?:notion|notoin|notin|noiton|dashboard|task board|kanban|tracker|uiuc-\d+)\b/i;
+const EDIT_VERB = /\b(?:update|edit|change|set|mark|move|drag|put|flip|close|assign|unassign|claim|add|create|log|comment|rename|tick|check off|fill in|sync)\b/i;
+const CARDISH = /\b(?:card|task|ticket|row|it|this|that|status)\b/i;
+const STATE = /["“”']?\b(?:done|complete[d]?|finished|in review|in progress|to-?do|backlog|cancell?ed|drafting)\b["“”']?/i;
+export function isNotionAsk(text) {
+  const t = String(text || '');
+  // "how do I set up notion" is a question about Notion, not an edit (a "can you..." still is).
+  if (/^\s*(?:@\S+\s+)?(?:how|why|what|when|where|who|which|is|are|does|do|did)\b/i.test(t) && !/\b(?:can|could|would|will) (?:you|u)\b|\bplease\b|\bpls\b/i.test(t)) return false;
+  if (BOARD.test(t) && EDIT_VERB.test(t)) return true;
+  if (CARDISH.test(t) && /\b(?:mark|move|drag|set|flip|put|change|switch)\b/i.test(t) && STATE.test(t)) return true;
+  if (/\b(?:should|needs? to|has to|must|supposed to) be (?:in|under|marked(?: as)?|moved to|set to|as)?\s*["“”']?(?:done|complete[d]?|in review|in progress|to-?do|backlog|cancell?ed)\b/i.test(t)) return true;
+  return /\b(?:still )?(?:shows?|showing|listed|sitting|stuck)(?: up)? (?:as|under|in)\s*["“”']?(?:in review|in progress|to-?do|backlog|drafting)\b/i.test(t);
+}
 
 const RESEARCH = /\b(?:catch (?:me )?up|recap|summari[sz]e|summary|digest|tl;?dr|what(?:'s| is| has) (?:been )?(?:going on|happening|new)|what happened|what did i miss|across (?:all|every|the) (?:channels?|threads?)|every (?:channel|thread)|all (?:the )?(?:channels?|threads?)|everything (?:about|on|we)|timeline of|history of|deep dive|full picture|status of (?:every|all|each)|who (?:all|has been) (?:work|contribut))/i;
 
@@ -89,6 +106,7 @@ export function routeAsk(question, { images = 0, operator = false, adminAsk = fa
   if (!t || /^\(They pinged you with no message/.test(t)) { kind = 'banter'; why.push('empty ping'); }
   else if (operator && (adminAsk || (pendingAdmin && yesNo))) { kind = 'admin'; why.push(adminAsk ? 'admin ask' : 'yes/no to a parked action'); }
   else if (images > 0) { kind = 'image'; why.push(`${images} image(s)`); }
+  else if (isNotionAsk(t)) { kind = 'task'; why.push('notion edit'); }
   else if (TASK.test(t)) { kind = 'task'; why.push('action words'); }
   else if (RESEARCH.test(t)) { kind = 'research'; why.push('catch-up or cross-channel'); }
   else if (PERSONA.test(t)) { kind = 'banter'; why.push('about me'); }

@@ -68,6 +68,7 @@ const SECRET_SHAPES = [
   ['a Discord webhook URL', /discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]{30,}/],
   ['an xAI key', /\bxai-[A-Za-z\d]{30,}/],
   ['an OpenAI/Anthropic-style key', /\bsk-(?:proj-|ant-)?[A-Za-z\d_-]{32,}/],
+  ['a Notion session (token_v2)', /\bv0\d(?:%3A|:)[A-Za-z0-9%_.:-]{100,}/],
   ['a Bedrock API key', /\b(?:ABSK[A-Za-z\d+/=]{40,}|bedrock-api-key-[A-Za-z\d+/=]{40,})/],
   ['an AWS access key id', /\b(?:AKIA|ASIA)[A-Z\d]{16}\b/],
   ['an AWS secret key', /aws_secret_access_key\s*[=:]\s*["']?[A-Za-z\d/+]{40}/i],

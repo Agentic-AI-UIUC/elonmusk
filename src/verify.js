@@ -34,17 +34,22 @@ Reply with JSON only, no prose: {"verdict":"ok"} or {"verdict":"fix","issues":["
 const MISSING = /\bnowhere\b|\b(?:does ?n[o']t|do ?n[o']t|never) appear\b|\babsent from\b|\bnothing\b[^.;]{0,60}?\b(?:supports?|shows?|mentions?|backs?|confirms?|lists?|indicates?|says?)\b|\bno\b[^.;]{0,40}?\b(?:evidence|mention\w*|support\w*|record|source|sign|trace|listed|shown|present)\b|\bnot (?:supported|mentioned|listed|shown|present|in the evidence|found|backed)\b|\bunsupported\b|\bisn'?t (?:listed|mentioned|supported|shown)\b|\b(?:does ?n[o']t|do ?n[o']t) (?:mention|show|list|support|include)\b|\b(?:lists?|shows?|has|have|contains?) only\b|\bonly (?:lists?|shows?)\b/i;
 // Claims about the bot itself: an action it says it took, what it is, or a channel the audience can't open.
 const SELF = /\b(?:i|i'?ve|i'?ll|i'?m|me|my|done|reminders?|scheduled|created|granted|assigned|cancell?ed|saved|deleted|removed|bot|an ai|assistant|model|claude|gpt)\b/i;
+// The bot's own change, said without an "I": "Notion updated.", "Card moved to Done", "Status set to Done".
+const SELF_ACTION = /^\W*(?:(?:the\s+)?(?:notion|dashboard|card|task|ticket|status|row|it)\b[^.;]{0,40}?\b(?:updated|moved|marked|changed|edited|synced|set|flipped)\b|(?:updated|moved|marked|changed|edited|set|flipped)\s+(?:the\s+|it\s+)?(?:notion|dashboard|card|task|status|row|uiuc-\d+)\b)/i;
 export function holdsUp(issue) {
   const [claim, ...rest] = String(issue).split('->');
   const why = rest.join('->');
   if (!why.trim() || /\bcontradict/i.test(why) || !MISSING.test(why)) return true;
+  // "Notion updated. -> nothing supports this (no tool result shows any update)" was dropped as missing support on
+  // Dec 11 and went out as a false claim. An action with no tool behind it is never the checker seeing too little.
+  if (/\bno (?:tool|action)\b/i.test(why) || SELF_ACTION.test(claim.trim())) return true;
   // Made-up links and quotes still count: those are never "the writer saw something the checker didn't".
   return SELF.test(claim) || /https?:\/\/|["“”]/.test(claim) || /\b(?:can'?t read|cannot read|audience|private)\b/i.test(why);
 }
 
 // Worth checking: anything with server facts in it. Short banter and pure code answers pass straight through.
 const FACTY = /\d|#[\w-]+|@\w|\b(?:roles?|colou?rs?|perms?|permissions?|channels?|threads?|president|vps?|fdes?|mts|board|exec|deadlines?|applications?|events?|announce\w*|decid\w*|built|won|winners?)\b/i;
-const ACTED = /\b(?:done|created|granted|added|set|assigned|removed|deleted|updated|applied|scheduled|posted)\b/i;
+const ACTED = /\b(?:done|created|granted|added|set|assigned|removed|deleted|updated|applied|scheduled|posted|moved|marked|changed|edited|commented)\b/i;
 // Who holds which title: "Ada is FDE I" went out in #general on the Dec 10 eval, unchecked (public answers skip
 // the check to stay fast) and wrong (he holds FDE II). Live roles settle it, so a public answer from the history
 // that puts a title on a person gets the check too.

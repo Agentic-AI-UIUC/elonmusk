@@ -4,10 +4,12 @@ import { lessonsBlock } from './learning.js';
 import { TOOL_SCHEMAS, ADMIN_SCHEMAS, TOOLS, toolStatus } from './tools.js';
 import { systemPrompt } from './prompt.js';
 import { shouldVerify, verifyDraft } from './verify.js';
+import { NOTION_CHANGED, notionWritable } from './notion.js';
+import { isNotionAsk } from './router.js';
 
 const MAX_RESULT = 30_000;
 // Replies that claim the bot did something. Checked against what the tools actually did.
-const ACTION_KIND = { post_message: 'post', create_reminder: 'remind', cancel_reminder: 'cancel', save_note: 'note',
+const ACTION_KIND = { post_message: 'post', create_reminder: 'remind', cancel_reminder: 'cancel', save_note: 'note', notion_edit: 'notion',
   manage_channel: 'admin', manage_thread: 'admin', manage_role: 'admin', moderate: 'admin', auto_roles: 'admin', confirm_admin_action: 'admin', admin_log: 'admin',
   infractions: 'admin', lockdown: 'admin', automod: 'admin', role_panel: 'admin', logging: 'admin', announce: 'admin', manage_event: 'admin', manage_invite: 'admin',
   manage_emoji: 'admin', giveaway: 'admin', tickets: 'admin', manage_server: 'admin', starboard: 'admin' };
@@ -16,6 +18,13 @@ const ALSO_POST = new Set(['announce', 'giveaway', 'role_panel', 'tickets']);
 // Admin tools whose changes aren't written to admin_actions; their non-failing results still count.
 const UNRECORDED = new Set(['giveaway', 'tickets']);
 const ACTION_FAILED = /^(Not |Tool error|No pending|Empty note|Could not|NEEDS CONFIRMATION|No admin|Nothing|Undo of .* failed)/;
+// A reply saying a Notion page, task card or status changed.
+export const NOTION_CLAIM = /\b(?:notion|notoin|dashboard|tracker|card|ticket|row|status|task)\s+(?:is\s+|has been\s+|was\s+|now\s+|just\s+)*(?:updated|moved|marked|flipped|changed|edited|synced|closed)\b|\b(?:updated|moved|marked|flipped|changed|edited|synced)\s+(?:the\s+|it\s+|that\s+|this\s+|your\s+|its\s+|their\s+)?(?:notion|dashboard|tracker|card|ticket|row|status|task|uiuc-\d+)\b|\b(?:moved|marked|flipped|set|switched|dragged)\b[^.\n]{0,40}?\b(?:to|as|in(?:to)?)\s+["“']?(?:done|complete[d]?|in review|in progress|to-?do|backlog|cancell?ed)\b|\b(?:card|task|row|ticket)\s+(?:is\s+)?(?:now\s+)?(?:in|under)\s+["“']?done\b|\b(?:commented|left a comment|added a comment|comment (?:added|posted|left))\b|\b(?:added|appended|wrote)\b[^.\n]{0,30}\b(?:to|in(?:to)?|on) (?:the )?(?:notion|dashboard|page|doc)\b/i;
+// Topics where a "can't" or "do it yourself" is wrong because a tool covers it.
+const NOTION_TOPIC = /\b(?:notion|notoin|dashboard|task board|tracker|kanban|card|uiuc-\d+)\b|\b(?:in review|in progress|to done|as done)\b/i;
+// "Please drag the TikTok card over to Done" (Dec 11): handing the job back to the asker.
+export const HANDS_BACK = /\b(?:drag|move|update|change|set|mark|flip)\b[^.\n]{0,60}\b(?:yourself|manually|by hand|column|card)\b|\byou(?:'ll| will)? (?:need|have) to (?:drag|move|update|change|set|mark)\b|\b(?:can'?t|cannot|unable to) (?:update|edit|change|move|touch|write to)\b[^.\n]{0,40}\b(?:notion|dashboard|card|status|task)\b/i;
+
 export const CLAIMS = [
   ['post', /\b(?:test(?: message)?|message|ping|post)s?\s+(?:is |was |has been |just )?(?:sent|posted|going out|dropped)|\b(?:sent|posted|dropped)\s+(?:it|a test|the test|a message|the message|a ping)\b|\bi(?:'ve| have| just)?\s+(?:sent|posted|pinged)\b|\btest sent\b|\bmessage sent\b/i],
   ['remind', /\b(?:reminders?|nags?|pings?)\s+(?:are |is |now |have been |has been )?(?:set|scheduled|live|queued|armed)\b|\bi(?:'ve| have| just)?\s+(?:scheduled|set up|queued)\b|\bscheduled (?:daily|for|at|every)\b|will keep (?:going|pinging|reminding|sending)/i],
@@ -26,6 +35,8 @@ export const CLAIMS = [
   ['admin', /\b(?:base |role(?:-level)? |channel |category )?(?:perms|permissions) (?:added|set|granted|updated|applied|removed|changed)\b|\b(?:added|granted|gave|set) (?:the )?(?:base |role(?:-level)? )?(?:perms|permissions)\b/im],
   ['admin', /\b(?:creating|deleting|renaming|assigning|setting (?:it |them |those |these )?up|updating|adding|removing|archiving|locking|moving|recoloring|applying|granting)\b[^.\n]{0,40}\b(?:now|right now|rn)\b|\bon it now\b|\bdoing (?:it|that|them) now\b/im],
   ['note', /\blogged\b|\bbuffer updated\b|\bi(?:'ve| have)?\s+(?:saved|noted) (?:that|it)\b|^\s*noted\b/im],
+  // "Notion updated." with no tool call at all (Dec 11, the TikTok thread): any Notion or task-card change counts.
+  ['notion', NOTION_CLAIM],
 ];
 // Per item: "Deleted #a and #b" needs a tool result showing each of them done, not just one admin success.
 const DONE_VERB = /\b(deleted|removed|archived|locked|unlocked|renamed|banned|kicked|moved|created|cloned|made private)\b/i;
@@ -67,6 +78,10 @@ export const REAL_Q = /\?\s*$|^\W*(?:what|who|whom|whose|which|when|where|why|ho
 // The nudge when a reply claims something no tool did. An admin change that a tool refused (a missing permission,
 // nothing waiting for a yes) is reported as its tool said, with the reason, not retried as a post.
 export function claimCheck(kind, phrase, trace = []) {
+  if (kind === 'notion') {
+    const refused = trace.filter((t) => t.name === 'notion_edit' && !NOTION_CHANGED.test(t.result)).map((t) => `- ${t.result.split('\n')[0].slice(0, 240)}`);
+    return `Check before sending: your reply says something changed in Notion ("${phrase}"), but no notion_edit call in this answer changed anything.${refused.length ? `\nWhat notion_edit said:\n${refused.join('\n')}\nReport that plainly (if it asks which row, ask them, naming the options), and don't call it done.` : ' If the asker wants it changed, call notion_edit now (find the row by its task ID or the words in the thread title and the recent chat; for "it\'s done" set its status to the done option) and report exactly what it returns. Never tell them to do it by hand when the tool can.'} If the phrase only describes something a person did, return the reply unchanged.`;
+  }
   if (kind === 'admin') {
     const refused = trace.filter((t) => ACTION_KIND[t.name] === 'admin' && ACTION_FAILED.test(t.result)).map((t) => `- ${t.name}: ${t.result.split('\n')[0].slice(0, 200)}`);
     return `Check before sending: your reply says a server change happened ("${phrase}"), but no admin tool result in this answer shows a change.${refused.length ? `\nWhat the tools said:\n${refused.join('\n')}\nReport that plainly for each item, with the reason (for a missing permission, say which one and what fixes it), and don't call it done.` : ' If the asker asked for it and you haven\'t called the tool yet, call it now and report exactly what it returns. Otherwise say plainly that it hasn\'t happened.'} If the phrase only describes something a person did, return the reply unchanged.`;
@@ -157,10 +172,11 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
   let claimRetry = false;
   let yesRetry = false;
   let cantRetry = false;
+  let notionRetry = false;
   let reportRetry = false;
   let thinRetry = false;
   let verified = false;
-  const done = { post: 0, remind: 0, cancel: 0, note: 0, admin: 0 };
+  const done = { post: 0, remind: 0, cancel: 0, note: 0, admin: 0, notion: 0 };
   const acted = new Map(); // identical action calls in one answer run once
   const posted = new Map(); // destination -> what the first post there returned
   const trace = [];
@@ -226,6 +242,14 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
         messages.push({ role: 'assistant', content: m.content || out });
         messages.push({ role: 'user', content: 'You ask for a yes, but nothing is waiting for one, so their yes would do nothing. Call the action tool now with the right target (destructive actions park themselves and wait for the yes), then say what is waiting.' });
         max = Math.max(max, round + 3);
+        continue;
+      }
+      // "Can't update the Notion task status myself. Please drag the card" (Dec 11) while notion_edit was right there.
+      if (out && !notionRetry && notionWritable() && !tools.includes('notion_edit') && NOTION_TOPIC.test(`${question} ${out}`) && (HANDS_BACK.test(out) || (SAYS_CANT.test(out) && isNotionAsk(question))) && !(ctx?.place?.public && !ctx?.isOperator)) {
+        notionRetry = true;
+        messages.push({ role: 'assistant', content: m.content || out });
+        messages.push({ role: 'user', content: 'Before handing it back: you can edit Notion yourself. notion_find shows the live rows; notion_edit changes them (status, any column, new rows, comments, page text). Find the row they mean (task ID, or the words in the thread title and recent chat), make the change, and report what notion_edit returns. Only say you can\'t if the tool refuses, with its reason. If they didn\'t ask for a change, return your reply unchanged.' });
+        max = Math.max(max, round + 4);
         continue;
       }
       if (out && !cantRetry && adminOk(ctx) && ctx.adminAsk && SAYS_CANT.test(out) && !tools.some((n) => ADMIN_NAMES.has(n))) {
@@ -312,7 +336,9 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
       // Admin tools count only when they really changed something (record() logs every change); lookups and refusals don't.
       const changed = ACTION_KIND[name] !== 'admin' || !ctx?.__noChange;
       if (ctx) ctx.__noChange = false;
-      if (ACTION_KIND[name] && changed && !ACTION_FAILED.test(result)) { done[ACTION_KIND[name]]++; if (ALSO_POST.has(name)) done.post++; }
+      // A Notion call counts only when it changed something (or found it already in that state).
+      const notionOk = name !== 'notion_edit' || NOTION_CHANGED.test(result);
+      if (ACTION_KIND[name] && changed && notionOk && !ACTION_FAILED.test(result)) { done[ACTION_KIND[name]]++; if (ALSO_POST.has(name)) done.post++; }
       trace.push({ name, args, result: result.slice(0, 400), full: result.slice(0, 6000), kind: ACTION_KIND[name] || 'read' });
       if (ctx?.corpus) ctx.corpus.push(result);
       if (result.length > MAX_RESULT) result = result.slice(0, MAX_RESULT) + '\n[truncated]';

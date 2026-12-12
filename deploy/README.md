@@ -12,7 +12,7 @@ To deploy the club's bot you need AWS access to the club's account as a local AW
 | First boot | `user-data.sh`: installs Node (latest v26, checksum-verified), sqlite, and creates the `bot` user and `/opt/elon-musk-bot` |
 | Code | `/opt/elon-musk-bot/releases/<timestamp>/`, with `/opt/elon-musk-bot/app` symlinked to the current one; the last 5 are kept |
 | Data | `/opt/elon-musk-bot/data/bot.db` (the only state) |
-| Secrets | SSM SecureStrings `$SSM_PREFIX/DISCORD_TOKEN` and `$SSM_PREFIX/LLM_API_KEY`, written to `/opt/elon-musk-bot/secrets.env` (mode 600) by `fetch-secrets.sh` before every start |
+| Secrets | SSM SecureStrings `$SSM_PREFIX/DISCORD_TOKEN` and `$SSM_PREFIX/LLM_API_KEY` (plus the optional `$SSM_PREFIX/NOTION_TOKEN` for Notion edits), written to `/opt/elon-musk-bot/secrets.env` (mode 600) by `fetch-secrets.sh` before every start |
 | Service | `elon-musk-bot.service` (systemd, restarts on failure, sandboxed, writes only to `data/`) |
 | Backups | `elon-musk-bot-backup.timer` runs `backup.sh` daily at 04:30 America/Chicago and uploads `s3://$BUCKET/backups/YYYY-MM-DD.db.gz` |
 | S3 lifecycle | `releases/` and `backups/` expire after 30 days |

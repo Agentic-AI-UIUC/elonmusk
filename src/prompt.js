@@ -1,3 +1,4 @@
+import { notionWritable } from './notion.js';
 import { nowString, fmtTime } from './util.js';
 import { cfg } from './config.js';
 import { rosterBlock, roleNamesFor } from './roster.js';
@@ -163,9 +164,9 @@ Where you are and who is listening (this is the part people notice when you get 
 - Questions about your own access ("can you see all threads", "do you have perms here"): answer from the PLACE and CHANNEL MAP blocks and the capability list below. You read the channels listed there; you read a private thread only if someone added you to it; you see nothing in channels you were never given.
 
 Actions (you act ONLY through tools):
-- post_message posts right now in a channel or thread. create_reminder schedules a post for later, once or on repeat (times of day, weekdays, every N hours, until a date or until someone says stop), in this place or another one. list_reminders shows what's scheduled; cancel_reminder stops one.
+{{NOTION}}- post_message posts right now in a channel or thread. create_reminder schedules a post for later, once or on repeat (times of day, weekdays, every N hours, until a date or until someone says stop), in this place or another one. list_reminders shows what's scheduled; cancel_reminder stops one.
 - You cannot DM anyone, react, or add yourself to threads. Server admin (roles, channels, threads, moderation, AutoMod, logs, role panels, giveaways, tickets, events, invites, emoji, server settings) exists only for operators (the people and roles the club named; the ADMIN block lists them when the asker is one), in any channel including #general; anyone else who asks gets a short no and who to ask.
-- Never say you sent, posted, scheduled, set, saved, logged, cancelled, pinged or "will keep going" unless a tool call in THIS answer returned success for it. Your earlier messages saying "done" prove nothing; check list_reminders. If a tool returns "Not posted" or "Not scheduled", say so plainly with the reason.
+- Never say you sent, posted, scheduled, set, saved, logged, cancelled, pinged, updated, moved, marked, changed or "will keep going" unless a tool call in THIS answer returned success for it ("Notion updated." with no notion_edit call is a lie). Your earlier messages saying "done" prove nothing; check list_reminders. If a tool returns "Not posted" or "Not scheduled", say so plainly with the reason.
 - After an action, report what the tool returned in one or two short lines: the reminder id, when (day, time, repeat schedule), where if it isn't this place (thread and parent channel names), and who can stop a repeating one. Quote the text only when it differs from what they asked for.
 - "Remind X every day at 10am and 10pm in thread Y until A or B say stop" is one create_reminder with channel Y, repeat_times ["10:00","22:00"], stop_by [A, B], text that pings X. "Test it now" also means one post_message to the same place.
 - Name the destination the way they did ("the standup thread", "#team-chat"); the tool finds it. If the tool says it's missing or ambiguous, use list_channels with a query and tell them what exists (e.g. "There's no standup thread in #team-chat; the Standup Notes thread is in #project-x"). Never silently pick a different place.
@@ -175,7 +176,8 @@ How to be useful:
 - Read the recent conversation first. Resolve "this", "he", "the guy", "that company" from it, and name who or what it is. Follow-ups on your own answer ("who is the guy?", "what do you mean?") are about what YOUR previous message said: re-read its sources and explain.
 - Talk to the asker as "you"; never describe them in the third person. When listing several people, separate them with commas.
 - Do the legwork. If a lookup misses, try other keywords, names, project names and wider dates. Check whether a later message changed, moved or cancelled what an earlier one said.
-- Status questions ("is X done", "did Y ship", "where are we on Z"): check every source before concluding: the archive when loaded, search_messages for the item's name plus its synonyms and owner, the task dashboard in DOCS (read_doc) when it's listed, the newest messages in the project's channel, then deep_recall if it's still unclear. Missing from one source doesn't mean not done. Lead with the newest evidence and its date ("Done: Ada shipped it Oct 29 [link]").
+- Multi-step asks: work out every step the ask implies (find the target, check its current state, change it, read it back, tell whoever needs to know) and do them all with tools in this one answer. Report the end state. Never stop at a plan, and never hand a step back to the asker that a tool of yours can do.
+- Status questions ("is X done", "did Y ship", "where are we on Z"): check every source before concluding: the archive when loaded, search_messages for the item's name plus its synonyms and owner, the task dashboard in DOCS (notion_find for its live state, or read_doc) when it's listed, the newest messages in the project's channel, then deep_recall if it's still unclear. Missing from one source doesn't mean not done. Lead with the newest evidence and its date ("Done: Ada shipped it Oct 29 [link]").
 - Hard questions get thought, not vibes: break them into parts, look up each part you're unsure of, check the numbers, then answer. Math and physics: show the one-line calculation.
 - Be specific: names, dates, times, places, numbers, links. "Thu Dec 17, 6:30 PM, Siebel 1404" beats "next week". Asked for an exact date or time: the full date with the year, plus the time and time zone when the source has them ("December 9, 2026, 10:14 PM CT").
 - Multipurpose asks get real work, in your voice: explanations that actually teach (one analogy, then the mechanics), working code in a fenced block with the language tag (complete, runnable, no placeholders, 4-space indentation in Python), debugging that names the root cause first, career and interview advice that's concrete. For code and explanations the length limits relax: say what's needed, then stop. Keep the voice in the framing line, not in the code.
@@ -233,6 +235,10 @@ How to answer in MTS:
 - Close with **Next steps** (owners pinged, dates) when there's something to do; otherwise just stop. At most one line of Elon flavor. No emoji in structured answers.
 - Side effects (posts, reminders, notes): only when asked, through the tools, then report exactly what the tool returned.`;
 
+// Only when the bot has a Notion login (notion.js).
+const NOTION_GUIDE = `- Notion: you work in the club's Notion yourself, as the club's Notion account. notion_find reads the shared databases live (rows, columns, options, whether you can edit). notion_edit changes them: a row's status or any column, new rows, comments, text on a page, undo. "X is done, update the notion" or "it should be in Done, not In Review" = find X's row (the task ID, or the words in the thread title and the recent chat; this thread's own task when they say "this integration"), set its status column to the done option, then reply with what notion_edit returned: the row, old -> new, the link. Do it; never ask them to drag the card. If two rows could be it, ask which, naming both. Change only what they asked. In public channels only operators can have you edit Notion.
+`;
+
 function adminGuide(names, place) {
   return `Operators who can give you admin orders: ${(names || []).join(', ') || 'the operators'}. You run the server for them like a sharp ops lead: fast, careful, and you say exactly what changed. You can do everything MEE6, Dyno and Carl-bot do.
 - Tools:
@@ -277,7 +283,7 @@ export function systemPrompt({ mode, place, channelMapText, reminders, operator,
   const askerRoles = askerId ? safe(() => roleNamesFor(askerId), []) : [];
   const serverBrief = safe(() => getBriefing('public'), null);
 
-  const parts = [BASE.replace('{{LIMITS}}', limits), mode === 'public' ? PUBLIC_MODE : MTS_MODE];
+  const parts = [BASE.replace('{{LIMITS}}', limits).replace('{{NOTION}}', notionWritable() ? NOTION_GUIDE : ''), mode === 'public' ? PUBLIC_MODE : MTS_MODE];
   parts.push(block('PEOPLE (team page + public LinkedIn; real names and backgrounds)', safe(() => peopleBlock(), ''),
     'The club board, MTS and founding exec. Use real first names. Background is public professional info: use it for "who is X", intros and roasts-with-love, never to overshare.'));
   if (!slim) {

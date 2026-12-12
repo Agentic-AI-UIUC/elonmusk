@@ -37,6 +37,16 @@ The bot serves one server. It ignores every guild except `GUILD_ID`.
 | `LLM_API_KEY` | yes | API key for `LLM_BASE_URL` |
 | `FALLBACK_API_KEY` | no | key for the fallback endpoint; defaults to `LLM_API_KEY` |
 | `GITHUB_TOKEN` | no | enables `github_search` code search; public repo reads work without it |
+| `NOTION_TOKEN` | no | a Notion web session (`token_v2`) for Notion edits (`notion_find`, `notion_edit`). Without it the bot still reads public Notion docs. On the server it comes from SSM `/elon-musk-bot/NOTION_TOKEN` |
+
+### Notion edits
+
+| Variable | Default | Purpose |
+|-|-|-|
+| `NOTION_ACT_AS` | (the only account) | email of the Notion account the bot acts as when the `NOTION_TOKEN` session holds several. It never acts as any other |
+| `NOTION_WRITE` | `true` | `false` keeps live Notion reads and turns edits off |
+
+The account needs edit access to the docs (shared with it, or a public link that allows editing). Edits go through Notion's internal web API (`app.notion.com/api/v3`), the same calls its web app makes; property changes use the `updateBlockPropertyValue` operation Notion has required since late 2026. `node scripts/notion-live-test.js <scratch page link>` runs every edit and its undo against a page you own.
 
 ### Server
 
