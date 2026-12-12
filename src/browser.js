@@ -310,6 +310,31 @@ async function settle(page, ms = 700) {
   await page.waitForTimeout(ms).catch(() => {});
 }
 
+// Why an action failed, in one line the driver can use. Playwright puts the cause (an ad or overlay that "intercepts
+// pointer events", an element that never stops moving) in its call log, under a first line that only says the click
+// timed out, so the driver used to see nothing but the timeout.
+const CAUSE = /intercepts pointer events|element is not (?:visible|enabled|stable|editable)|outside of the viewport|not attached to the DOM/i;
+export function failLine(e) {
+  const lines = String(e?.message || e || 'failed').split('\n').map((l) => l.trim()).filter(Boolean);
+  const head = lines[0] || 'failed';
+  const cause = [...lines].reverse().find((l) => CAUSE.test(l))?.replace(/^-\s*/, '');
+  return (cause && !head.includes(cause) ? `${head} (${cause})` : head).replace(/\s+/g, ' ').slice(0, 300);
+}
+
+// A click a covering layer swallows (an ad, a cookie layer, an invisible overlay) or that never settles goes to the
+// element itself, the way a keyboard Enter on it would (Dec 12: a game's start button sat under an ad and took 40 steps
+// of timed-out clicks until Tab and Enter got it). Hidden or disabled elements are never clicked this way.
+const COVERED = /intercepts pointer events|element is not stable|outside of the viewport/i;
+async function clickThrough(l, double) {
+  await l.evaluate((el, dbl) => {
+    el.scrollIntoView?.({ block: 'center' });
+    el.focus?.({ preventScroll: true });
+    const fire = () => (typeof el.click === 'function' ? el.click() : el.dispatchEvent(new globalThis.MouseEvent('click', { bubbles: true, cancelable: true, view: globalThis })));
+    fire();
+    if (dbl) { fire(); el.dispatchEvent(new globalThis.MouseEvent('dblclick', { bubbles: true, cancelable: true, view: globalThis })); }
+  }, !!double, { timeout: 5_000 });
+}
+
 async function act(run, name, a, ctx) {
   const page = await livePage(run);
   const loc = (ref) => {
@@ -329,9 +354,19 @@ async function act(run, name, a, ctx) {
     }
     case 'click': {
       const before = page.url();
-      await loc(a.ref)[a.double ? 'dblclick' : 'click']({ ...T, button: a.button || 'left' });
+      const l = loc(a.ref);
+      let through = '';
+      try {
+        await l[a.double ? 'dblclick' : 'click']({ timeout: 6_000, button: a.button || 'left' });
+      } catch (e) {
+        if (!COVERED.test(String(e?.message || '')) || (a.button && a.button !== 'left')) throw e;
+        await clickThrough(l, a.double);
+        const cover = String(e.message).split('\n').reverse().find((x) => /intercepts pointer events/i.test(x));
+        through = cover ? `something was covering it (${truncate(cover.trim().replace(/^-\s*/, '').replace(/\s*intercepts pointer events$/i, ''), 160)})` : 'it never held still for a normal click';
+      }
       await settle(page);
-      return page.url() !== before ? `Clicked; now on ${page.url()}.` : 'Clicked.';
+      const how = through ? `Clicked it directly because ${through}; check the page to see it worked` : 'Clicked';
+      return page.url() !== before ? `${how}; now on ${page.url()}.` : `${how}.`;
     }
     case 'type': {
       if (!a.ref) {
@@ -467,15 +502,16 @@ async function drive(run, { goal, startUrl, ctx }) {
   if (startUrl) {
     try { step(run, `Opening ${truncate(startUrl, 80)}`); await act(run, 'goto', { url: startUrl }, ctx); } catch (e) { messages.push({ role: 'user', content: `Opening ${startUrl} failed: ${e.message.split('\n')[0]}` }); }
   }
-  const call = async (withTools) => {
-    const r = await chat({ messages: sanitize(messages), ...(withTools ? { tools: DRIVER_TOOLS } : {}), ...(b.effort ? { reasoning_effort: b.effort } : {}) }, { tier: b.tier, convId: `browser-${run.sid}`, timeoutMs: b.modelTimeoutMs });
+  const ask = async (msgs, extra = {}) => {
+    const r = await chat({ messages: sanitize(msgs), ...extra, ...(b.effort ? { reasoning_effort: b.effort } : {}) }, { tier: b.tier, convId: `browser-${run.sid}`, timeoutMs: b.modelTimeoutMs });
     usage.in += r.usage?.prompt_tokens || 0;
     usage.out += r.usage?.completion_tokens || 0;
     const l = layerUse('browser', r, r.ms);
     usage.cost += l.cost || 0;
     if (ctx) (ctx.layers ||= []).push(l);
-    return r.message;
+    return r;
   };
+  const call = async (withTools) => (await ask(messages, withTools ? { tools: DRIVER_TOOLS } : {})).message;
   for (let n = 1; n <= b.maxSteps && !result; n++) {
     if (Date.now() > deadline) break;
     run.state.stepCount = n;
@@ -521,23 +557,60 @@ async function drive(run, { goal, startUrl, ctx }) {
       }
       if (!out) {
         if (a.say) step(run, a.say, { act: name });
-        try { out = await act(run, name, a, ctx); } catch (e) { out = `Failed: ${e.message.split('\n').slice(0, 2).join(' ').replace(/\s+/g, ' ').slice(0, 300)}`; }
+        try { out = await act(run, name, a, ctx); } catch (e) { out = `Failed: ${failLine(e)}`; }
         if (CHANGES_PAGE.has(name)) changed = true;
       }
       messages.push({ role: 'tool', tool_call_id: tc.id, content: String(out) });
     }
   }
-  if (!result) {
-    // Out of steps or time: one last look and a report without tools.
-    try {
-      const o = await observe(run, { image: true });
-      pruneObservations(messages);
-      messages.push({ role: 'user', obs: o.url, content: [{ type: 'text', text: `${o.text}\n\nYou are out of ${Date.now() > deadline ? 'time' : 'steps'}. Without calling tools, write the summary: what is done, what the screen shows, what is left.` }, ...(o.image ? [{ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${o.image}` } }] : [])] });
-      const m = await call(false);
-      result = { success: false, summary: cleanSummary(m.content) || 'Ran out of steps before finishing.' };
-    } catch { result = { success: false, summary: 'Ran out of steps before finishing.' }; }
-  }
+  if (!result) result = { success: false, summary: await wrapUp(run, { goal, asker, why: Date.now() > deadline ? 'time' : 'steps', ask }) };
   return { ...result, usage };
+}
+
+// Out of steps or time: a fresh, small call writes the report from the run's own record (the goal, its notes, every
+// step it narrated, the final screen) instead of continuing the long tool conversation. Dec 12: continuing it, the
+// model repeated one line for 12,000 tokens and 2.5 minutes, and the three answers it had noted never reached the chat.
+// A report that runs to the token limit, comes back empty or is mostly repeats gives way to one built from the record.
+async function wrapUp(run, { goal, asker = 'someone', why = 'steps', ask }) {
+  const since = run.taskStartedAt || 0;
+  const said = run.state.steps.filter((s) => s.t >= since && !s.task).map((s) => s.say);
+  const log = said.slice(-60).map((s, i, all) => `${said.length - all.length + i + 1}. ${s}`).join('\n');
+  const n = run.state.stepCount || 0;
+  let summary = '';
+  try {
+    const o = await observe(run, { image: true });
+    const text = `Task from ${asker}:\n${goal}\n\nThe browser agent stopped before finishing: it ran out of ${why} after ${n} steps.\n\nWhat it did, in order (its own live narration):\n${log || '(nothing)'}\n\nThe final screen:\n${o.text}`;
+    const r = await ask([
+      { role: 'system', content: 'You write the report of a browser run that stopped before it finished. Plain text, at most 8 short lines, each line said once: what got done, with the exact facts from its notes and narration (answers given, results, names, numbers); what the final screen shows; what is left. Nothing that the notes, the narration or the final screen don\'t show.' },
+      { role: 'user', content: o.image ? [{ type: 'text', text }, { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${o.image}` } }] : text },
+    ], { max_tokens: 4000 });
+    const raw = cleanSummary(r.message?.content);
+    const kept = dedupeLines(raw);
+    if (r.finish !== 'length' && kept && kept.length >= raw.length / 2) summary = kept;
+    else console.warn(`[browser] wrap-up report unusable (${r.finish}, ${raw.length} chars, ${kept.length} after repeats came out)`);
+  } catch (e) { console.warn('[browser] wrap-up report failed:', e.message); }
+  return summary || recordReport(run, { why, n, said });
+}
+
+// The report when the model can't write one: where it stopped, its notes and its last few steps, all its own words.
+function recordReport(run, { why, n, said }) {
+  const notes = run.notes.slice(-12).map((x) => `- ${truncate(x, 300)}`).join('\n');
+  const last = said.slice(-5).map((x) => `- ${x}`).join('\n');
+  return [`Ran out of ${why} after ${n} steps before finishing.`, notes ? `Its notes:\n${notes}` : '', last ? `Its last steps:\n${last}` : ''].filter(Boolean).join('\n');
+}
+
+// The same line said twice (a model stuck in a loop) is kept once.
+export function dedupeLines(s) {
+  const seen = new Set();
+  const out = [];
+  for (const line of String(s || '').split('\n')) {
+    const k = line.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!k) { if (out.length && out.at(-1) !== '') out.push(''); continue; }
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(line.trimEnd());
+  }
+  return out.join('\n').trim();
 }
 
 // The fact-check on the final report: the 1M-context model reads every page the run saw (accessibility trees, newest
@@ -740,10 +813,11 @@ export async function browser_task(args, ctx) {
   return [
     `${out.success ? 'Done in the browser' : 'Not finished in the browser'} (${took}, ${steps} step${steps === 1 ? '' : 's'}): ${out.summary}`,
     finalUrl ? `Final page: ${finalUrl}${finalTitle ? ` ("${truncate(finalTitle, 100)}")` : ''}` : '',
-    png ? 'A screenshot of the final screen is attached to your reply automatically; don\'t describe attaching it.' : 'No final screenshot (the capture failed).',
+    !out.success && run.notes.length ? `Its notes from the pages (exact, use them to say how far it got):\n${truncate(run.notes.map((x) => `- ${x}`).join('\n'), 2000)}` : '',
+    png ? `A screenshot of the final screen${out.success ? '' : ' (where it stopped)'} is attached to your reply automatically; don't describe attaching it or say there isn't one.` : 'No final screenshot (the capture failed).',
     watch ? `Live/replay page (already posted in the chat, no need to repeat it unless asked): ${watch}` : '',
     `The browser stays open here for ${b.keepOpenMin} min, so a follow-up can continue on the same page.`,
   ].filter(Boolean).join('\n');
 }
 
-export const _test = { DRIVER_TOOLS, driverPrompt, pruneObservations, capCheck, placeKey, Run };
+export const _test = { DRIVER_TOOLS, driverPrompt, pruneObservations, capCheck, placeKey, Run, act, wrapUp };

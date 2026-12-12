@@ -9,7 +9,7 @@ const { makeToken, readToken, liveUrl } = await import('../src/live-link.js');
 const { presign } = await import('../deploy/live-view/sigv4.mjs');
 const { routeAsk, isBrowserAsk } = await import('../src/router.js');
 const { BROWSER_CLAIM, NO_WEB_HANDS, CLAIMS, claimCheck } = await import('../src/agent.js');
-const { browser_task, browserReady, _test } = await import('../src/browser.js');
+const { browser_task, browserReady, failLine, dedupeLines, _test } = await import('../src/browser.js');
 
 const SECRET = 'test-secret-0123456789';
 
@@ -114,4 +114,70 @@ test('daily caps: per person (operators exempt) and for the whole server', async
   for (let i = 0; i < 3; i++) q('INSERT INTO browser_tasks (at, day, asker_id) VALUES (?,?,?)').run(Date.now(), day, 'u3');
   assert.match(_test.capCheck({ asker: { id: 'u2' } }), /limit of 5 runs for the whole server/);
   cfg.browser.perUserDaily = keep.per; cfg.browser.dailyMax = keep.all;
+});
+
+// A stand-in page: a tree, a title, a URL, and locators whose click can be made to fail the way Playwright's does.
+function fakeRun({ clickError = null } = {}) {
+  const calls = [];
+  const page = {
+    url: () => 'https://game.example/play', title: async () => 'Daily game', isClosed: () => false,
+    ariaSnapshot: async () => '- button "Start" [ref=e2]', screenshot: async () => { throw new Error('no screen here'); },
+    waitForLoadState: async () => {}, waitForTimeout: async () => {}, evaluate: async () => { throw new Error('no window here'); },
+    locator: (sel) => ({
+      click: async (o) => { calls.push(['click', sel, o]); if (clickError) throw new Error(clickError); },
+      dblclick: async () => { calls.push(['dblclick', sel]); if (clickError) throw new Error(clickError); },
+      evaluate: async (_fn, arg) => { calls.push(['direct', sel, arg]); },
+    }),
+  };
+  const run = new _test.Run('S1', 'G');
+  Object.assign(run, { browser: { isConnected: () => true }, page, context: { pages: () => [page], newCDPSession: async () => { throw new Error('no cdp'); } } });
+  return { run, calls };
+}
+const COVERED_LOG = 'locator.click: Timeout 6000ms exceeded.\nCall log:\n  - waiting for locator(\'aria-ref=e2\')\n  - attempting click action\n    - <div class="ad-slot">…</div> intercepts pointer events\n  - retrying click action';
+
+test('a failed action says why: the cause from Playwright\'s call log, not just the timeout', () => {
+  assert.equal(failLine(new Error(COVERED_LOG)), 'locator.click: Timeout 6000ms exceeded. (<div class="ad-slot">…</div> intercepts pointer events)');
+  assert.equal(failLine(new Error('locator.fill: Timeout 6000ms exceeded.\nCall log:\n  - element is not visible')), 'locator.fill: Timeout 6000ms exceeded. (element is not visible)');
+  assert.equal(failLine(new Error('net::ERR_NAME_NOT_RESOLVED at https://nope.example')), 'net::ERR_NAME_NOT_RESOLVED at https://nope.example');
+});
+
+test('a click something covers goes to the element itself; hidden ones and right-clicks never do', async () => {
+  const covered = fakeRun({ clickError: COVERED_LOG });
+  const out = await _test.act(covered.run, 'click', { ref: 'e2' });
+  assert.match(out, /^Clicked it directly because something was covering it \(<div class="ad-slot">…<\/div>\)/);
+  assert.deepEqual(covered.calls.map((c) => c[0]), ['click', 'direct']);
+  const plain = fakeRun();
+  assert.equal(await _test.act(plain.run, 'click', { ref: 'e2' }), 'Clicked.');
+  assert.deepEqual(plain.calls.map((c) => c[0]), ['click']);
+  const hidden = fakeRun({ clickError: 'locator.click: Timeout 6000ms exceeded.\nCall log:\n  - element is not visible' });
+  await assert.rejects(_test.act(hidden.run, 'click', { ref: 'e2' }), /not visible/);
+  assert.ok(!hidden.calls.some((c) => c[0] === 'direct'), 'a hidden element is never clicked behind the scenes');
+  const right = fakeRun({ clickError: COVERED_LOG });
+  await assert.rejects(_test.act(right.run, 'click', { ref: 'e2', button: 'right' }), /intercepts pointer events/);
+});
+
+test('a looping line in a report is kept once', () => {
+  assert.equal(dedupeLines('Ran out of steps.  \nRan out of steps.\n\n\nran out of  steps.\nGot 3 of 7 in.'), 'Ran out of steps.\n\nGot 3 of 7 in.');
+});
+
+test('out of steps: the report keeps what it got done, and a looping one gives way to its own record', async () => {
+  const setup = () => {
+    const { run } = fakeRun();
+    run.taskStartedAt = 1000; run.state.stepCount = 60;
+    run.state.steps = [{ t: 500, say: 'an earlier task' }, { t: 1500, say: 'Starting the game' }, { t: 1600, say: 'Answering prompt 1 with Ada' }, { t: 1700, say: 'Saving the prompt 1 result', act: 'note' }];
+    run.notes = ['Prompt 1: answered Ada, scored rare'];
+    return run;
+  };
+  let seen = null;
+  const good = await _test.wrapUp(setup(), { goal: 'play the daily game', asker: 'Grace', why: 'steps', ask: async (msgs, extra) => { seen = { msgs, extra }; return { message: { content: 'Got 1 of 7 prompts in: Ada (rare).\nStopped on prompt 2.' }, finish: 'stop' }; } });
+  assert.equal(good, 'Got 1 of 7 prompts in: Ada (rare).\nStopped on prompt 2.');
+  const asked = JSON.stringify(seen.msgs);
+  assert.ok(asked.includes('Answering prompt 1 with Ada') && asked.includes('Prompt 1: answered Ada, scored rare'), 'it reads its narration and notes');
+  assert.ok(!asked.includes('an earlier task'), 'only this task\'s steps');
+  assert.ok(!seen.extra.tools && seen.extra.max_tokens <= 4000, 'no tools and a token cap');
+  const loop = await _test.wrapUp(setup(), { goal: 'play', why: 'steps', ask: async () => ({ message: { content: 'Ran out of steps, reporting progress.\n'.repeat(400) }, finish: 'length' }) });
+  assert.match(loop, /^Ran out of steps after 60 steps before finishing\.\nIts notes:\n- Prompt 1: answered Ada, scored rare\nIts last steps:\n- Starting the game/);
+  assert.equal((loop.match(/reporting progress/g) || []).length, 0);
+  const broken = await _test.wrapUp(setup(), { goal: 'play', why: 'time', ask: async () => { throw new Error('model down'); } });
+  assert.match(broken, /^Ran out of time after 60 steps before finishing\.\nIts notes:/);
 });
