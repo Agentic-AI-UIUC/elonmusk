@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Take over Elon's browser</title>
+<style>
+  :root { --bg:#0c0d10; --line:#252830; --text:#e7e9ee; --dim:#9aa3b2; --wait:#f5a524; --ok:#2fbf71; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  header { height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  #msg { color: var(--dim); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 8px 14px; background: var(--ok); color: #06110b; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #wrap { position: fixed; top: 52px; left: 0; right: 0; bottom: 0; overflow: hidden; background: #07080a; }
+  #dcv-display { position: absolute; top: 0; left: 0; transform-origin: top left; }
+</style>
+<script src="/dcvjs/dcv.js"></script>
+</head>
+<body>
+<header>
+  <h1>Elon's browser</h1>
+  <span id="msg">Connecting...</span>
+  <button id="back" disabled>Hand it back to Elon</button>
+</header>
+<div id="wrap"><div id="dcv-display"></div></div>
+<script>
+const BOOT = __BOOT__;
+const W = BOOT.w, H = BOOT.h;
+const say = (t) => { document.getElementById('msg').textContent = t; };
+const extra = () => new URL(BOOT.signedUrl).searchParams;
+let conn = null;
+function fit() {
+  const box = document.getElementById('wrap').getBoundingClientRect();
+  const s = Math.min(box.width / W, box.height / H);
+  Object.assign(document.getElementById('dcv-display').style, { width: `${W}px`, height: `${H}px`, transform: `scale(${s})`, left: `${Math.max(0, (box.width - W * s) / 2)}px` });
+}
+window.addEventListener('resize', fit);
+dcv.setLogLevel(dcv.LogLevel.WARN);
+dcv.authenticate(BOOT.signedUrl, {
+  promptCredentials() {},
+  error(_a, e) { say(`Couldn't connect (${(e && (e.message || e.code)) || 'auth failed'}). Reload to retry.`); },
+  success(_a, result) { const r = result[0] || {}; connect(r.sessionId, r.authToken); },
+  httpExtraSearchParams: extra,
+});
+function connect(sessionId, authToken) {
+  dcv.connect({
+    url: BOOT.signedUrl, sessionId, authToken, divId: 'dcv-display', baseUrl: `${location.origin}/dcvjs`,
+    enabledChannels: ['display', 'input', 'clipboard'],
+    observers: {
+      httpExtraSearchParams: extra,
+      firstFrame() { fit(); say('You have the wheel. Log in or clear the check, then hand it back.'); document.getElementById('back').disabled = false; },
+      disconnect(r) { if (!handed) say(`Disconnected${r && r.message ? ` (${r.message})` : ''}. Reload to reconnect.`); },
+      displayLayout() { fit(); },
+    },
+  }).then((c) => {
+    conn = c;
+    try { c.requestDisplayLayout && c.requestDisplayLayout([{ name: 'Main Display', rect: { x: 0, y: 0, width: W, height: H }, primary: true }]); } catch {}
+    fit();
+  }).catch((e) => {
+    const busy = e && (e.code === 12 || /limit/i.test(e.message || ''));
+    say(busy ? 'Someone else already has the wheel (one person at a time). Try again when they hand it back.' : `Couldn't connect (${(e && e.message) || 'error'}). Reload to retry.`);
+  });
+}
+let handed = false;
+document.getElementById('back').addEventListener('click', async () => {
+  const b = document.getElementById('back');
+  b.disabled = true;
+  try {
+    const r = await fetch(`/api/handback/${BOOT.token}`, { method: 'POST' });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    handed = true;
+    try { conn && conn.disconnect(); } catch {}
+    say('Handed back. Elon is taking it from here; you can close this tab.');
+  } catch (e) { b.disabled = false; say(`That didn't go through (${e.message}). Try again.`); }
+});
+</script>
+</body>
+</html>

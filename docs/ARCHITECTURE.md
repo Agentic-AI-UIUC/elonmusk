@@ -82,6 +82,7 @@ The same rule covers derived data:
 - The action-claim check in `agent.js` reads every "deleted #x" style claim in a reply and needs a tool result in the same answer showing that item done. A reply that asks for a "yes" when nothing is parked gets sent back to call the tool first. So does an operator getting "can't" for an admin ask when no admin tool was even tried. A bare reaction ("True") after the tools did something goes back for a report of what they returned, and a bare "None." or "No." to a real question goes back once for the answer with its specifics. Banter keeps its one-word replies. Assistant sign-offs ("Let me know if…" and the like) come off the end of a reply.
 - Bans by name also find people who already left the server, through the name on their old messages (only when one account used it), and ban them by id.
 - `admin-plus.js`: the MEE6/Dyno/Carl-bot parity tools. Warning cases with escalation, timed actions (temp bans, timed roles), lockdown, native AutoMod rules, role panels (buttons and menus), logging, announcements and polls, scheduled events, invites, emoji, giveaways, tickets, the audit log, server settings and the starboard.
+- `browser.js`: Elon's own browser ([BROWSER.md](BROWSER.md)). `browser_task` starts or reuses an AgentCore session for the channel, drives it with a model that reads the page tree and a screenshot each step, streams the screen and step log to the live page, hands the browser to the asker for logins and CAPTCHAs, checks the final report against every page it saw, and attaches the final screenshot to the reply. "Signed you up" and the like count as claims that need a browser run in the same answer.
 - Roles the bot can hand out are limited to ones below its own top role that are not managed and not admin-bearing.
 
 ## Background jobs
@@ -150,6 +151,7 @@ Posts come from Polymarket's public XTracker API. Only his own posts count: X's 
 | `src/briefing.js` | public and MTS knowledge briefings |
 | `src/memory.js` | local embeddings and semantic search |
 | `src/docs.js` | Notion, Google and Wispr doc fetching, caching and scoping |
+| `src/browser.js`, `src/live-link.js` | Elon's browser on AgentCore: sessions, the driver loop, the live page's frames and state, take-over, the report check; signed live links |
 | `src/notion.js` | Notion edits: live reads of shared databases, row updates, new rows, comments, page text, undo log |
 | `src/profiles.js` | member profiles from their own messages |
 | `src/people.js` | the people directory from `knowledge/people*.json` |
@@ -169,6 +171,7 @@ One SQLite file (`DB_PATH`, WAL mode) through Node's built-in `node:sqlite`. Tab
 - Knowledge: `summaries`, `facts`, `docs`, `member_profiles`, `mem_windows` (embeddings), `settings` (briefings, paused flag, digest channel, job markers)
 - People's data: `user_notes` (deleted by `/forget`), `usage_log`
 - Self-improvement: `bot_lessons`, `bot_feedback`
+- Browser: `browser_tasks` (one row per run, for the daily caps)
 - Actions: `commitments` (reminders), `admin_actions`, `admin_pending`, `mod_cases`, `timed_actions`, `role_panels`, `giveaways`, `giveaway_entries`, `tickets`, `ticket_panels`, `starboard_posts`
 - Status: `x_posts`, `announce_parsed`, `announced_events`
 

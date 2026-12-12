@@ -46,8 +46,13 @@ export async function dryAnswer({ client, guild, userId, channelId, question, op
   log(`[route] ${route.kind} (${route.why}) effort=${route.effort} tier=${route.tier} recall=${route.recall} verify=${route.verify} slim=${route.slim}; prompt ${system.length} chars`);
   const ctx = {
     client, guild, member, asker, channelId, isDM: false, isAdmin: isAdmin(member), isOperator: isOperator(member), answerId: `dry-${Date.now()}`, mode, place, vis, question, adminAsk: isAdminAsk(question), dryRun: true,
-    corpus: [system, question], route, layers: [],
+    corpus: [system, question], route, layers: [], files: [],
   };
+  // --browser: run the browser for real (it acts on websites); its live link and take-over posts print here.
+  if (opt.browser) {
+    ctx.liveBrowser = true;
+    ctx.post = async (content) => { log(`[post] ${content}`); return { edit: async (m) => log(`[edit] ${m?.content ?? m}`) }; };
+  }
   if (opt.noVerify) ctx.noVerify = true;
   const skip = archive ? new Set([...archive.refs.values()].map((x) => x.channelId)) : null;
   const sem = route.kind === 'banter' ? [] : await semanticWindows(question, ctx, { k: 4, minScore: 0.6, skipChannels: skip, timeoutMs: 20000 });
@@ -71,5 +76,6 @@ export async function dryAnswer({ client, guild, userId, channelId, question, op
     memory: ctx.recall ? (rc ? { ms: rc.ms, in: rc.usage?.prompt_tokens, cached: rc.usage?.prompt_tokens_details?.cached_tokens || 0, used: !!ctx.recallSeen } : { pending: true }) : (ctx.recallSeen ? { onDemand: true } : null),
     verdict: ctx.verdict ? { ok: ctx.verdict.ok, issues: ctx.verdict.issues } : null,
     links: ctx.links || null,
+    files: (ctx.files || []).map((f) => ({ name: f.name, attachment: f.attachment })),
   };
 }

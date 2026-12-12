@@ -14,6 +14,7 @@ import { self_review } from './learning.js';
 import { ADMIN_PLUS_TOOLS, PUBLIC_PLUS_TOOLS } from './admin-plus.js';
 import { startRecall } from './recall.js';
 import { notion_find, notion_edit } from './notion.js';
+import { browser_task } from './browser.js';
 
 // ---------- semantic memory (on-box embeddings, see memory.js) ----------
 
@@ -610,6 +611,11 @@ export const TOOL_SCHEMAS = [
   fn('search_docs', 'Keyword search across every internal doc shared in the server (Notion, Google Docs, Slides, Wispr notes). Returns matching passages with the doc link.', {
     query: str('Keywords.'), limit: { type: 'integer', description: 'Max passages, default 8.' },
   }, ['query']),
+  fn('browser_task', 'Your own computer: a real Chrome browser on AWS that you drive yourself, on any website. Use it for anything that needs clicking, typing or looking at a page: sign-ups, RSVPs and registrations, filling and submitting forms, checking a dashboard or account page, multi-step flows across sites, playing or solving a puzzle or game, comparing things across pages, or a screenshot of a site. It posts a live link in the chat so people can watch it work, and a screenshot of the final screen is attached to your reply automatically. Takes from 30 seconds to 15 minutes. It keeps cookies and logins between runs; when a site needs a login, CAPTCHA or code only a person has, it sends the asker a take-over link and waits. The browser stays open in this channel for 10 minutes after a run, so a follow-up ("now click submit", "go back and check X") continues on the same page. For reading one page or a quick fact, fetch_url and web_search are faster.', {
+    goal: str('The whole task in plain words, self-contained: what to do, on which site, every detail from the chat it needs (names, dates, choices, text to enter, what counts as done) and what to report back. It can\'t see this chat.'),
+    start_url: str('Optional: the page to start on.'),
+    fresh: { type: 'boolean', description: 'Start a new browser session instead of continuing the one open in this channel.' },
+  }, ['goal']),
   fn('notion_find', 'Live read of the Notion databases shared here (task dashboards and trackers): each row with its columns, the column types and their options, and whether you can edit it. query narrows to rows matching a task ID (UIUC-2), a title or words from it; status keeps rows with that status. Fresher than read_doc: use it for "what is X\'s status right now" and to find the exact row before an edit.', {
     doc: str('Optional: the doc link or title from DOCS (default: every Notion doc shared here).'),
     database: str('Optional: database name when a doc has several.'),
@@ -781,7 +787,7 @@ export const ADMIN_SCHEMAS = [
 export const TOOLS = {
   deep_recall, search_messages, read_channel, list_channels, find_member, get_events, get_summaries,
   github_repos, github_read, github_search, web_search, fetch_url, read_doc, search_docs,
-  post_message, create_reminder, list_reminders, cancel_reminder, save_note, notion_find, notion_edit,
+  post_message, create_reminder, list_reminders, cancel_reminder, save_note, notion_find, notion_edit, browser_task,
   ...ADMIN_TOOLS, ...ADMIN_PLUS_TOOLS, ...PUBLIC_PLUS_TOOLS, self_review,
 };
 
@@ -825,6 +831,7 @@ export function toolStatus(name, args) {
     case 'post_message': return `Posting in ${truncate(String(args.channel || 'here'), 50)}...`;
     case 'cancel_reminder': return 'Cancelling it...';
     case 'notion_find': return 'Checking Notion...';
+    case 'browser_task': return 'Working in my browser...';
     case 'notion_edit': return { create: 'Adding it to Notion...', comment: 'Commenting in Notion...', append: 'Writing it into Notion...', undo: 'Undoing it in Notion...', history: 'Checking my Notion edits...' }[args.action] || 'Updating Notion...';
     default: return 'Working on it...';
   }

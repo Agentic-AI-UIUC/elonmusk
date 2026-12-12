@@ -48,6 +48,33 @@ The bot serves one server. It ignores every guild except `GUILD_ID`.
 
 The account needs edit access to the docs (shared with it, or a public link that allows editing). Edits go through Notion's internal web API (`app.notion.com/api/v3`), the same calls its web app makes; property changes use the `updateBlockPropertyValue` operation Notion has required since late 2026. `node scripts/notion-live-test.js <scratch page link>` runs every edit and its undo against a page you own.
 
+### Browser
+
+Elon's own browser ([BROWSER.md](BROWSER.md)). It turns on when `BROWSER_ID` is set; the live page needs `LIVE_VIEW_URL`, `LIVE_VIEW_SECRET` and `LIVE_BUCKET` too. AWS credentials come from the usual chain (the instance role on the server).
+
+| Variable | Default | Purpose |
+|-|-|-|
+| `BROWSER_ID` | (off) | the AgentCore custom browser id |
+| `BROWSER_PROFILE_ID` | (none) | AgentCore browser profile: cookies and logins load at session start and save after every task |
+| `BROWSER_ENABLED` | `true` | `false` hides the tool |
+| `BROWSER_REGION` | `AWS_REGION`, else `us-east-2` | where the browser lives |
+| `BROWSER_WIDTH`, `BROWSER_HEIGHT` | `1920`, `1080` | the browser's screen |
+| `BROWSER_SESSION_TIMEOUT_SEC` | `3600` | AgentCore closes a session after this long whatever the bot does |
+| `BROWSER_MAX_STEPS` | `60` | driver turns per task |
+| `BROWSER_MAX_MINUTES` | `15` | wall time per task |
+| `BROWSER_KEEP_OPEN_MIN` | `10` | how long a channel's session stays open after a task, for follow-ups |
+| `BROWSER_HANDOFF_MIN` | `8` | how long it waits for a person who was handed the browser |
+| `BROWSER_MAX_CONCURRENT` | `4` | sessions open at once |
+| `BROWSER_PER_USER_DAILY` | `30` | runs per person per day; operators are exempt |
+| `BROWSER_DAILY_MAX` | `300` | runs per day for the whole server |
+| `BROWSER_TIER` | `main` | model tier that drives it (`main` reads screenshots; `bulk` is cheaper) |
+| `BROWSER_EFFORT` | `medium` | reasoning effort for the driver |
+| `BROWSER_MODEL_TIMEOUT_MS` | `180000` | per model call, before falling back |
+| `BROWSER_LIVE_FPS` | `3` | most frames a second uploaded to the live page |
+| `LIVE_VIEW_URL` | (none) | the live-view Lambda's function URL |
+| `LIVE_VIEW_SECRET` | (secret) | HMAC key for live links, shared with the Lambda. On the server it comes from SSM `/elon-musk-bot/LIVE_VIEW_SECRET` |
+| `LIVE_BUCKET` | (none) | the bucket the frames go to (`fetch-secrets.sh` sets it from the account id) |
+
 ### Server
 
 | Variable | Required | Default | Purpose |

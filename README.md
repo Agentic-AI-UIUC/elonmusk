@@ -13,6 +13,7 @@ The name is a club joke. It is not the real Elon Musk and never claims to be.
 - Each answer only uses sources that every person who can read the reply could already open. There are three tiers: public, MTS, then exec and other private channels. #general never sees team-only content, and exec content never reaches the team channels. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#privacy-model) explains how.
 - Posts messages and one-time or recurring reminders in any channel the asker could post in themselves.
 - Works in Notion, not just reads it: "UIUC-2 is done, update the notion" moves the card to Done, and it can fill in any column (status, assignee, priority, dates, labels), add rows, comment and add or replace text on a page. It reports old -> new as Notion shows it after the write, logs every edit so "undo that" works, only touches Notion docs shared where the whole audience can read them, and in public channels only edits for operators.
+- Has its own computer: a Chrome browser in Amazon Bedrock AgentCore that it drives by itself, for anyone in any channel. "rsvp me to lu.ma/xyz", "solve today's wordle", "fill out this form": it posts a live link anyone can watch, clicks, types and fills its way through the site, hands the browser to the asker for a password or CAPTCHA, and replies with the result and a screenshot of the final screen. [docs/BROWSER.md](docs/BROWSER.md) has how it works and what it was tested on.
 - Server admin in plain English for operators: roles, channels, threads, warnings with escalation, timeouts, temp bans, lockdown, native AutoMod, role panels, logging, announcements and polls, events, invites, emoji, giveaways, tickets, starboard and the audit log. Destructive actions wait for an operator to say "yes" in the same channel.
 - Renders `$$...$$` formulas as images and inline LaTeX as Unicode, so math reads properly in Discord.
 - Its Discord status shows Elon's latest club-appropriate X post. In the 24 hours before a public club event it switches to a line about that event.
@@ -51,6 +52,7 @@ Add `--live yes` only when you really want it to act (post, schedule, moderate).
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how a question becomes an answer, the privacy model, the modules, the database.
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): Discord app setup, every environment variable, knowledge files, and which files hold club-specific text.
+- [docs/BROWSER.md](docs/BROWSER.md): Elon's browser, the live page, take-over, limits and cost.
 - [deploy/README.md](deploy/README.md): how the production bot runs on AWS and how to deploy.
 - [CONTRIBUTING.md](CONTRIBUTING.md): getting access, testing, and the rules changes have to keep.
 - [docs/HOW-IT-WAS-BUILT.md](docs/HOW-IT-WAS-BUILT.md): how the bot was set up step by step, the Discord and AWS commands, the dead ends, and the prompts used to build it.

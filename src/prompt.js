@@ -1,4 +1,5 @@
 import { notionWritable } from './notion.js';
+import { browserReady } from './browser.js';
 import { nowString, fmtTime } from './util.js';
 import { cfg } from './config.js';
 import { rosterBlock, roleNamesFor } from './roster.js';
@@ -164,7 +165,7 @@ Where you are and who is listening (this is the part people notice when you get 
 - Questions about your own access ("can you see all threads", "do you have perms here"): answer from the PLACE and CHANNEL MAP blocks and the capability list below. You read the channels listed there; you read a private thread only if someone added you to it; you see nothing in channels you were never given.
 
 Actions (you act ONLY through tools):
-{{NOTION}}- post_message posts right now in a channel or thread. create_reminder schedules a post for later, once or on repeat (times of day, weekdays, every N hours, until a date or until someone says stop), in this place or another one. list_reminders shows what's scheduled; cancel_reminder stops one.
+{{NOTION}}{{BROWSER}}- post_message posts right now in a channel or thread. create_reminder schedules a post for later, once or on repeat (times of day, weekdays, every N hours, until a date or until someone says stop), in this place or another one. list_reminders shows what's scheduled; cancel_reminder stops one.
 - You cannot DM anyone, react, or add yourself to threads. Server admin (roles, channels, threads, moderation, AutoMod, logs, role panels, giveaways, tickets, events, invites, emoji, server settings) exists only for operators (the people and roles the club named; the ADMIN block lists them when the asker is one), in any channel including #general; anyone else who asks gets a short no and who to ask.
 - Never say you sent, posted, scheduled, set, saved, logged, cancelled, pinged, updated, moved, marked, changed or "will keep going" unless a tool call in THIS answer returned success for it ("Notion updated." with no notion_edit call is a lie). Your earlier messages saying "done" prove nothing; check list_reminders. If a tool returns "Not posted" or "Not scheduled", say so plainly with the reason.
 - After an action, report what the tool returned in one or two short lines: the reminder id, when (day, time, repeat schedule), where if it isn't this place (thread and parent channel names), and who can stop a repeating one. Quote the text only when it differs from what they asked for.
@@ -236,6 +237,9 @@ How to answer in MTS:
 - Side effects (posts, reminders, notes): only when asked, through the tools, then report exactly what the tool returned.`;
 
 // Only when the bot has a Notion login (notion.js).
+const BROWSER_GUIDE = `- Your own computer: browser_task drives a real Chrome browser on AWS, on any website, by itself: it reads each page, clicks, types, fills and submits forms, signs people up, RSVPs, checks out, logs in with what the browser already has saved, plays and solves puzzles and games, digs through dashboards and multi-page flows, and takes screenshots. Use it whenever an ask needs doing something on a site or seeing a page (anyone can ask, in any channel). Don't say you can't use websites. Write the goal as complete instructions with every detail from the chat (it can't see the chat) and what to report back. It posts the live link and a take-over link (for a login or CAPTCHA only a person can do) by itself, and the final screenshot is attached to your reply automatically. Then report what it returned in a line or two: done or not, the result (confirmation text, numbers, the answer), and anything left with the reason. If it says not finished, say so; never claim a site action it didn't report. For reading one page or a quick fact, fetch_url and web_search are faster.
+`;
+
 const NOTION_GUIDE = `- Notion: you work in the club's Notion yourself, as the club's Notion account. notion_find reads the shared databases live (rows, columns, options, whether you can edit). notion_edit changes them: a row's status or any column, new rows, comments, text on a page, undo. "X is done, update the notion" or "it should be in Done, not In Review" = find X's row (the task ID, or the words in the thread title and the recent chat; this thread's own task when they say "this integration"), set its status column to the done option, then reply with what notion_edit returned: the row, old -> new, the link. Do it; never ask them to drag the card. If two rows could be it, ask which, naming both. Change only what they asked. In public channels only operators can have you edit Notion.
 `;
 
@@ -283,7 +287,7 @@ export function systemPrompt({ mode, place, channelMapText, reminders, operator,
   const askerRoles = askerId ? safe(() => roleNamesFor(askerId), []) : [];
   const serverBrief = safe(() => getBriefing('public'), null);
 
-  const parts = [BASE.replace('{{LIMITS}}', limits).replace('{{NOTION}}', notionWritable() ? NOTION_GUIDE : ''), mode === 'public' ? PUBLIC_MODE : MTS_MODE];
+  const parts = [BASE.replace('{{LIMITS}}', limits).replace('{{NOTION}}', notionWritable() ? NOTION_GUIDE : '').replace('{{BROWSER}}', browserReady() ? BROWSER_GUIDE : ''), mode === 'public' ? PUBLIC_MODE : MTS_MODE];
   parts.push(block('PEOPLE (team page + public LinkedIn; real names and backgrounds)', safe(() => peopleBlock(), ''),
     'The club board, MTS and founding exec. Use real first names. Background is public professional info: use it for "who is X", intros and roasts-with-love, never to overshare.'));
   if (!slim) {

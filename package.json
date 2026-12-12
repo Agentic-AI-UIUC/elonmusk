@@ -37,12 +37,19 @@
     "verify": "npm run check && npm run lint && npm test"
   },
   "dependencies": {
+    "@aws-sdk/client-bedrock-agentcore": "^3.1189.0",
+    "@aws-sdk/client-s3": "^3.1189.0",
+    "@aws-sdk/credential-providers": "^3.1189.0",
     "@huggingface/transformers": "^4.3.2",
     "@resvg/resvg-js": "^2.6.2",
+    "@smithy/hash-node": "^4.5.2",
+    "@smithy/protocol-http": "^5.6.2",
+    "@smithy/signature-v4": "^5.7.6",
     "chrono-node": "^2.7.7",
     "discord.js": "^14.16.3",
     "mathjax-full": "^3.2.1",
-    "openai": "^4.77.0"
+    "openai": "^4.77.0",
+    "playwright-core": "^1.66.0"
   },
   "devDependencies": {
     "eslint": "^9.39.5",

@@ -5,11 +5,12 @@ import { TOOL_SCHEMAS, ADMIN_SCHEMAS, TOOLS, toolStatus } from './tools.js';
 import { systemPrompt } from './prompt.js';
 import { shouldVerify, verifyDraft } from './verify.js';
 import { NOTION_CHANGED, notionWritable } from './notion.js';
-import { isNotionAsk } from './router.js';
+import { isNotionAsk, isBrowserAsk } from './router.js';
+import { browserReady } from './browser.js';
 
 const MAX_RESULT = 30_000;
 // Replies that claim the bot did something. Checked against what the tools actually did.
-const ACTION_KIND = { post_message: 'post', create_reminder: 'remind', cancel_reminder: 'cancel', save_note: 'note', notion_edit: 'notion',
+const ACTION_KIND = { post_message: 'post', create_reminder: 'remind', cancel_reminder: 'cancel', save_note: 'note', notion_edit: 'notion', browser_task: 'browser',
   manage_channel: 'admin', manage_thread: 'admin', manage_role: 'admin', moderate: 'admin', auto_roles: 'admin', confirm_admin_action: 'admin', admin_log: 'admin',
   infractions: 'admin', lockdown: 'admin', automod: 'admin', role_panel: 'admin', logging: 'admin', announce: 'admin', manage_event: 'admin', manage_invite: 'admin',
   manage_emoji: 'admin', giveaway: 'admin', tickets: 'admin', manage_server: 'admin', starboard: 'admin' };
@@ -25,6 +26,11 @@ const NOTION_TOPIC = /\b(?:notion|notoin|dashboard|task board|tracker|kanban|car
 // "Please drag the TikTok card over to Done" (Dec 11): handing the job back to the asker.
 export const HANDS_BACK = /\b(?:drag|move|update|change|set|mark|flip)\b[^.\n]{0,60}\b(?:yourself|manually|by hand|column|card)\b|\byou(?:'ll| will)? (?:need|have) to (?:drag|move|update|change|set|mark)\b|\b(?:can'?t|cannot|unable to) (?:update|edit|change|move|touch|write to)\b[^.\n]{0,40}\b(?:notion|dashboard|card|status|task)\b/i;
 
+// A reply saying it did something on a website (signed up, submitted, solved, ordered).
+export const BROWSER_CLAIM = /\b(?:signed (?:you|them|him|her|us) up|registered (?:you|them|him|her|us)\b|rsvp'?e?d\b|submitted (?:the|your|my|it|that|this)\b|filled (?:it |the form |that |this )?(?:out|in)\b|placed (?:the|your|an?) order|checked (?:you|them) out\b|booked (?:it|the|your|a)\b|solved (?:it|the (?:puzzle|sudoku|wordle|game|captcha))|(?:screenshot|screen ?shot) (?:is )?(?:attached|below|above)|here'?s (?:the|a) screenshot)/i;
+// "I can't browse websites" while browser_task was right there.
+export const NO_WEB_HANDS = /\b(?:can'?t|cannot|can not|unable to|not able to|no way to)\s+(?:browse|surf|click|visit|navigate|fill(?: out| in)?|submit|sign (?:you |them |us )?(?:up|in)|log ?in|play)\b|\b(?:can'?t|cannot|can not|unable to|not able to|no way to)\s+(?:open|access|use|go to|go on|interact with|get (?:in)?to)\b[^.\n]{0,40}\b(?:websites?|sites?|web ?pages?|pages?|browser|links?|urls?|forms?|internet|online|portal)\b|\b(?:don'?t|do not) have (?:a |any )?(?:browser|computer|web access|internet access)\b|\b(?:no|without) (?:a )?(?:browser|computer|web access)\b/i;
+
 export const CLAIMS = [
   ['post', /\b(?:test(?: message)?|message|ping|post)s?\s+(?:is |was |has been |just )?(?:sent|posted|going out|dropped)|\b(?:sent|posted|dropped)\s+(?:it|a test|the test|a message|the message|a ping)\b|\bi(?:'ve| have| just)?\s+(?:sent|posted|pinged)\b|\btest sent\b|\bmessage sent\b/i],
   ['remind', /\b(?:reminders?|nags?|pings?)\s+(?:are |is |now |have been |has been )?(?:set|scheduled|live|queued|armed)\b|\bi(?:'ve| have| just)?\s+(?:scheduled|set up|queued)\b|\bscheduled (?:daily|for|at|every)\b|will keep (?:going|pinging|reminding|sending)/i],
@@ -37,6 +43,7 @@ export const CLAIMS = [
   ['note', /\blogged\b|\bbuffer updated\b|\bi(?:'ve| have)?\s+(?:saved|noted) (?:that|it)\b|^\s*noted\b/im],
   // "Notion updated." with no tool call at all (Dec 11, the TikTok thread): any Notion or task-card change counts.
   ['notion', NOTION_CLAIM],
+  ['browser', BROWSER_CLAIM],
 ];
 // Per item: "Deleted #a and #b" needs a tool result showing each of them done, not just one admin success.
 const DONE_VERB = /\b(deleted|removed|archived|locked|unlocked|renamed|banned|kicked|moved|created|cloned|made private)\b/i;
@@ -78,6 +85,10 @@ export const REAL_Q = /\?\s*$|^\W*(?:what|who|whom|whose|which|when|where|why|ho
 // The nudge when a reply claims something no tool did. An admin change that a tool refused (a missing permission,
 // nothing waiting for a yes) is reported as its tool said, with the reason, not retried as a post.
 export function claimCheck(kind, phrase, trace = []) {
+  if (kind === 'browser') {
+    const ran = trace.filter((t) => t.name === 'browser_task').map((t) => `- ${t.result.split('\n')[0].slice(0, 300)}`);
+    return `Check before sending: your reply says something was done on a website ("${phrase}"), but no browser_task in this answer finished it.${ran.length ? `\nWhat browser_task returned:\n${ran.join('\n')}\nReport that plainly (what got done, what didn't and why), and don't call it done.` : ' If the asker wants it done, call browser_task now with the whole task as the goal and report what it returns.'} If the phrase only describes something a person did, return the reply unchanged.`;
+  }
   if (kind === 'notion') {
     const refused = trace.filter((t) => t.name === 'notion_edit' && !NOTION_CHANGED.test(t.result)).map((t) => `- ${t.result.split('\n')[0].slice(0, 240)}`);
     return `Check before sending: your reply says something changed in Notion ("${phrase}"), but no notion_edit call in this answer changed anything.${refused.length ? `\nWhat notion_edit said:\n${refused.join('\n')}\nReport that plainly (if it asks which row, ask them, naming the options), and don't call it done.` : ' If the asker wants it changed, call notion_edit now (find the row by its task ID or the words in the thread title and the recent chat; for "it\'s done" set its status to the done option) and report exactly what it returns. Never tell them to do it by hand when the tool can.'} If the phrase only describes something a person did, return the reply unchanged.`;
@@ -111,7 +122,8 @@ const PUBLIC_BLOCKED = new Set(['save_note']);
 const ADMIN_NAMES = new Set(ADMIN_SCHEMAS.map((t) => t.function.name));
 // Admin tools exist only for operators. In #general their outputs hide private channel names (admin.js visibleName).
 const adminOk = (ctx) => !!ctx?.isOperator && !!ctx?.place;
-const schemasFor = (mode, ctx) => [...(mode === 'public' ? TOOL_SCHEMAS.filter((t) => !PUBLIC_BLOCKED.has(t.function.name)) : TOOL_SCHEMAS), ...(adminOk(ctx) ? ADMIN_SCHEMAS : [])];
+const schemasFor = (mode, ctx) => [...(mode === 'public' ? TOOL_SCHEMAS.filter((t) => !PUBLIC_BLOCKED.has(t.function.name)) : TOOL_SCHEMAS), ...(adminOk(ctx) ? ADMIN_SCHEMAS : [])]
+  .filter((t) => t.function.name !== 'browser_task' || browserReady());
 
 // The memory layer's brief for the fact-check: already done, or (for questions answered from history) worth a
 // short wait. Anything else goes without it rather than holding the reply.
@@ -173,10 +185,11 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
   let yesRetry = false;
   let cantRetry = false;
   let notionRetry = false;
+  let browserRetry = false;
   let reportRetry = false;
   let thinRetry = false;
   let verified = false;
-  const done = { post: 0, remind: 0, cancel: 0, note: 0, admin: 0, notion: 0 };
+  const done = { post: 0, remind: 0, cancel: 0, note: 0, admin: 0, notion: 0, browser: 0 };
   const acted = new Map(); // identical action calls in one answer run once
   const posted = new Map(); // destination -> what the first post there returned
   const trace = [];
@@ -250,6 +263,14 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
         messages.push({ role: 'assistant', content: m.content || out });
         messages.push({ role: 'user', content: 'Before handing it back: you can edit Notion yourself. notion_find shows the live rows; notion_edit changes them (status, any column, new rows, comments, page text). Find the row they mean (task ID, or the words in the thread title and recent chat), make the change, and report what notion_edit returns. Only say you can\'t if the tool refuses, with its reason. If they didn\'t ask for a change, return your reply unchanged.' });
         max = Math.max(max, round + 4);
+        continue;
+      }
+      // "I can't browse websites" or "you'll have to sign up yourself" while it has its own browser.
+      if (out && !browserRetry && browserReady() && !tools.includes('browser_task') && (NO_WEB_HANDS.test(out) || (SAYS_CANT.test(out) && isBrowserAsk(question)))) {
+        browserRetry = true;
+        messages.push({ role: 'assistant', content: m.content || out });
+        messages.push({ role: 'user', content: 'Before saying you can\'t: you have your own computer. browser_task drives a real Chrome browser on any website (clicking, typing, forms, sign-ups, logins it already has, puzzles, games, screenshots) and posts a live link people can watch. If the asker wants something done or looked at on a site, call it with the whole task as the goal and report what it returns. If they didn\'t ask for that, return your reply unchanged.' });
+        max = Math.max(max, round + 3);
         continue;
       }
       if (out && !cantRetry && adminOk(ctx) && ctx.adminAsk && SAYS_CANT.test(out) && !tools.some((n) => ADMIN_NAMES.has(n))) {

@@ -1,5 +1,6 @@
 // Dry-run: answer a question without posting anything.
-// node scripts/ask.js --user <discordUserId> --channel <channelId> [--trace 1] [--roster skip] [--context "..."] "question"
+// node scripts/ask.js --user <discordUserId> --channel <channelId> [--trace 1] [--roster skip] [--context "..."] [--browser 1] "question"
+// --browser 1 runs browser_task for real (it acts on websites); without it the browser is simulated like every other action.
 import { Client, GatewayIntentBits } from 'discord.js';
 import fs from 'node:fs';
 import { cfg } from '../src/config.js';
@@ -30,7 +31,8 @@ try {
   if (opt.roster !== 'skip') await refreshRoster(client).catch((e) => console.error('roster:', e.message));
   await guild.members.fetch().catch(() => {});
   const channelId = opt.channel || [...cfg.publicChannelIds][0] || '0';
-  const r = await dryAnswer({ client, guild, userId: opt.user, channelId, question, opt: { context: opt.context, used: opt.used, noVerify: !!opt['no-verify'], log: (l) => console.error(l) } });
+  const r = await dryAnswer({ client, guild, userId: opt.user, channelId, question, opt: { context: opt.context, used: opt.used, noVerify: !!opt['no-verify'], browser: !!opt.browser, log: (l) => console.error(l) } });
+  for (const f of r.files || []) { const out = `/tmp/${f.name}`; (await import('node:fs')).writeFileSync(out, f.attachment); console.error(`[file] ${out} (${f.attachment.length} bytes)`); }
   if (opt.trace) for (const t of r.trace || []) console.error(`[tool] ${t.name} ${JSON.stringify(t.args).slice(0, 300)}\n   -> ${t.result.replace(/\n/g, ' / ').slice(0, 400)}`);
   const math = await renderMath(r.text);
   if (math.files.length) {

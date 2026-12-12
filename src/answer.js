@@ -417,6 +417,13 @@ export async function handleQuestion({ client, source, message, interaction, que
       isAdmin: admin, isOperator: isOperator(member), answerId: isInt ? interaction.id : message.id, triggerMessageId: isInt ? null : message.id, mode, place, vis, question: qText, adminAsk: isAdminAsk(qText),
       corpus: [system, qText, contextText], // fetch_url may only open URLs that appear in here
       route, layers: [],
+      // Tools that post mid-answer (the browser's live link, a take-over request) and attach files (its final
+      // screenshot rides with the reply).
+      files: [],
+      post: async (content, { ping = [] } = {}) => {
+        const opts = { content, allowedMentions: { parse: [], users: ping, repliedUser: false }, flags: FLAGS };
+        return isInt ? interaction.followUp(opts) : message.reply(opts);
+      },
     };
     layerState = ctx;
     contextText += primeLayers(ctx, { qText, probe, contextText, place, guild, channelMapText, empty: !stripped && !isInt });
@@ -460,7 +467,9 @@ export async function handleQuestion({ client, source, message, interaction, que
     const mentionsFor = (c) => ({ parse: [], users: linked.users.filter((id) => c.includes(`<@${id}>`)) });
     // Each image rides with the chunk that mentions its (n) marker; the rest go with the first chunk.
     const home = math.files.map((f) => Math.max(0, f.marker ? chunks.findIndex((c) => c.includes(f.marker)) : 0));
-    const filesFor = (k) => { const fs = math.files.filter((_, n) => home[n] === k).map(({ attachment, name }) => ({ attachment, name })); return fs.length ? { files: fs } : {}; };
+    // Files from tools (the browser's final screenshot) go with the first chunk.
+    const toolFiles = ok ? (layerState?.files || []).slice(0, 8) : [];
+    const filesFor = (k) => { const fs = [...math.files.filter((_, n) => home[n] === k).map(({ attachment, name }) => ({ attachment, name })), ...(k === 0 ? toolFiles : [])]; return fs.length ? { files: fs } : {}; };
     if (isInt) {
       await interaction.editReply({ content: chunks[0], allowedMentions: mentionsFor(chunks[0]), flags: FLAGS, ...filesFor(0) });
       for (const [k, c] of chunks.slice(1).entries()) await interaction.followUp({ content: c, allowedMentions: mentionsFor(c), flags: FLAGS, ...filesFor(k + 1) });

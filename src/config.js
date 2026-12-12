@@ -110,6 +110,37 @@ export const cfg = {
     actAs: (process.env.NOTION_ACT_AS || '').trim(),
     write: process.env.NOTION_WRITE !== 'false',
   },
+  // Elon's own browser (browser.js): a Chrome in Amazon Bedrock AgentCore that does things on websites, with a live
+  // page people can watch (deploy/live-view) and a screenshot of the final screen in the reply. BROWSER_ID is the
+  // AgentCore browser (a custom one, with recording); BROWSER_PROFILE_ID keeps cookies and logins between runs.
+  browser: {
+    enabled: process.env.BROWSER_ENABLED !== 'false',
+    region: process.env.BROWSER_REGION || process.env.AWS_REGION || 'us-east-2',
+    browserId: (process.env.BROWSER_ID || '').trim(),
+    profileId: (process.env.BROWSER_PROFILE_ID || '').trim(),
+    width: num(process.env.BROWSER_WIDTH, 1920),
+    height: num(process.env.BROWSER_HEIGHT, 1080),
+    // AgentCore closes a session by itself after this long, whatever happens to the bot.
+    sessionTimeoutSec: num(process.env.BROWSER_SESSION_TIMEOUT_SEC, 3600),
+    maxSteps: num(process.env.BROWSER_MAX_STEPS, 60),
+    maxMinutes: num(process.env.BROWSER_MAX_MINUTES, 15),
+    keepOpenMin: num(process.env.BROWSER_KEEP_OPEN_MIN, 10),
+    handoffMin: num(process.env.BROWSER_HANDOFF_MIN, 8),
+    maxConcurrent: num(process.env.BROWSER_MAX_CONCURRENT, 4),
+    perUserDaily: num(process.env.BROWSER_PER_USER_DAILY, 30),
+    dailyMax: num(process.env.BROWSER_DAILY_MAX, 300),
+    // The model that drives it: main (Grok 4.6, reads the screenshots) by default.
+    tier: process.env.BROWSER_TIER === 'bulk' ? 'bulk' : 'main',
+    effort: process.env.BROWSER_EFFORT ?? 'medium',
+    // Puzzles and dense pages can take the model a couple of minutes to think through.
+    modelTimeoutMs: num(process.env.BROWSER_MODEL_TIMEOUT_MS, 180_000),
+    fps: num(process.env.BROWSER_LIVE_FPS, 3),
+    // The live page: the viewer Lambda's URL, the HMAC key for its links (secret, from SSM) and the bucket the
+    // frames go to (fetch-secrets.sh works it out from the account id).
+    liveBase: (process.env.LIVE_VIEW_URL || '').trim(),
+    liveSecret: (process.env.LIVE_VIEW_SECRET || '').trim(),
+    bucket: (process.env.LIVE_BUCKET || '').trim(),
+  },
   summaryHour: num(process.env.SUMMARY_HOUR, 3),
   digestWeekday: num(process.env.DIGEST_WEEKDAY, 1), // 1 = Monday
   digestHour: num(process.env.DIGEST_HOUR, 9),

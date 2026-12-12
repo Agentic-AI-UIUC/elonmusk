@@ -15,6 +15,7 @@ import { applyAutoRoles, startAutoRoleSweep, pendingHere, isOperator, GO_AHEAD }
 import { startPresence } from './presence.js';
 import { startAdminPlus, handleComponent } from './admin-plus.js';
 import { startLearning } from './learning.js';
+import { closeOrphans, closeAll } from './browser.js';
 
 checkConfig();
 
@@ -48,6 +49,7 @@ client.once(Events.ClientReady, async (c) => {
   startDocs(); // Notion / Google Docs / Wispr notes linked in the server: first sync after 90 s, then every 3 h
   startProfiles(); // member profiles from their own messages: after 150 s, then every 12 h
   startLearning(c); // self-improvement from feedback in MTS and exec: after 240 s, then every 3 h
+  closeOrphans().catch((e) => console.warn('[browser] orphan check:', e.message)); // browser sessions a restart left open
   // After every sweep: if MTS history exists but no briefing yet (e.g. access was just granted), build it.
   indexer.onSweep = () => onSweepDone(c);
   joinActiveThreads(c).catch((e) => console.warn('[threads]', e.message));
@@ -249,6 +251,7 @@ async function shutdown(sig) {
   try { setSetting('last_alive', String(Date.now())); } catch {}
   console.log(`[bot] ${sig}, finishing ${inflight.size} answer(s) in flight, then shutting down`);
   if (inflight.size) await Promise.race([Promise.allSettled([...inflight]), new Promise((r) => setTimeout(r, 50_000))]);
+  await closeAll().catch(() => {}); // browser sessions: close them rather than leave them to time out
   client.destroy().finally(() => { try { db.close(); } catch {} process.exit(0); });
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));

@@ -76,6 +76,19 @@ export function isNotionAsk(text) {
   return /\b(?:still )?(?:shows?|showing|listed|sitting|stuck)(?: up)? (?:as|under|in)\s*["“”']?(?:in review|in progress|to-?do|backlog|drafting)\b/i.test(t);
 }
 
+// Work in a browser: "go to lu.ma and rsvp me", "sign us up for X", "fill out this form", "use your computer to...",
+// "solve today's wordle", "screenshot of our site". These are commands for browser_task, not web lookups.
+const SITEISH = /https?:\/\/|\b[\w-]+\.(?:com|org|net|io|ai|co|dev|app|ma|edu|gov|so|me|gg|xyz)\b|\b(?:websites?|site|web ?page|page|portal|form|browser|online)\b/i;
+export function isBrowserAsk(text) {
+  const t = String(text || '');
+  if (/\b(?:use|open|fire up|on|with|in) (?:your|ur|the|a) (?:own )?(?:browser|computer|pc|laptop|chrome)\b|\bbrowser ?(?:task|agent|use)\b|\bcomputer use\b/i.test(t)) return true;
+  if (/\b(?:sign (?:me|us|him|her|them|everyone) up|register (?:me|us|him|her|them)|rsvp|fill (?:out|in) (?:the|this|that|my|our|a|an)\b|submit (?:the|this|that|my|our) (?:form|application|registration)|check ?out (?:the|my) cart|add (?:it |this |that )?to (?:the |my )?cart|book (?:a|the|me|us) (?:room|table|slot|ticket|flight|spot)|log ?in(?:to)? (?:to )?(?:the |my |our )?\S+ and)\b/i.test(t)) return true;
+  if (/\b(?:play|solve|beat|finish) (?:today'?s |the |a |this )?(?:wordle|sudoku|connections|crossword|puzzle|game|captcha|level|chess (?:puzzle|game))\b/i.test(t)) return true;
+  if (/\b(?:screenshot|screen ?shot|screen ?cap)\b/i.test(t) && SITEISH.test(t)) return true;
+  // "go to X and click Y": a site plus an interaction verb.
+  return SITEISH.test(t) && /\b(?:go to|navigate to|head to|open|visit)\b[^.\n]{0,80}\b(?:and|then)\b[^.\n]{0,80}\b(?:click|press|type|enter|fill|select|choose|pick|submit|sign|log ?in|register|rsvp|book|order|buy|play|solve|download|upload|apply|vote|search for)\b|\b(?:click|press) (?:on )?(?:the|that|this)\b/i.test(t);
+}
+
 const RESEARCH = /\b(?:catch (?:me )?up|recap|summari[sz]e|summary|digest|tl;?dr|what(?:'s| is| has) (?:been )?(?:going on|happening|new)|what happened|what did i miss|across (?:all|every|the) (?:channels?|threads?)|every (?:channel|thread)|all (?:the )?(?:channels?|threads?)|everything (?:about|on|we)|timeline of|history of|deep dive|full picture|status of (?:every|all|each)|who (?:all|has been) (?:work|contribut))/i;
 
 const TASK = /\b(?:remind(?:er)?s?|schedul\w*|nag|every (?:day|morning|night|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d+ ?(?:h|hours?|min|minutes?))|daily|weekly|recurring|cancel (?:the |that |my )?(?:reminder|nag)|(?<!\b(?:did|they|he|she|who|we|i|you|u|people|someone)\s)(?:post|send) (?:this|that|it|a message|in|to)|ping (?:@?\w+ )?(?:in|at|every|tomorrow|tonight)|(?:remember|note) that (?:i|my)|save (?:a )?note|(?:put|drop|leave) (?:a |an |the )?(?:\w+ )?(?:message|msg|post|note|ping) (?:in|into|on|to)|ping me\b(?! (?:if|when|whenever)))\b/i;
@@ -107,6 +120,7 @@ export function routeAsk(question, { images = 0, operator = false, adminAsk = fa
   else if (operator && (adminAsk || (pendingAdmin && yesNo))) { kind = 'admin'; why.push(adminAsk ? 'admin ask' : 'yes/no to a parked action'); }
   else if (images > 0) { kind = 'image'; why.push(`${images} image(s)`); }
   else if (isNotionAsk(t)) { kind = 'task'; why.push('notion edit'); }
+  else if (isBrowserAsk(t)) { kind = 'task'; why.push('browser work'); }
   else if (TASK.test(t)) { kind = 'task'; why.push('action words'); }
   else if (RESEARCH.test(t)) { kind = 'research'; why.push('catch-up or cross-channel'); }
   else if (PERSONA.test(t)) { kind = 'banter'; why.push('about me'); }
