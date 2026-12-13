@@ -14,6 +14,8 @@ import { linkMentions } from './roster.js';
 import { archiveFor, resolveRefs } from './archive.js';
 import { placeFor, channelMap } from './place.js';
 import { remindersHere } from './actions.js';
+import { browserRunsHere } from './browser.js';
+import { BROWSER_TALK } from './verify.js';
 import { isOperator, operatorNames, pendingFor, pendingHere } from './admin.js';
 import { renderMath } from './math.js';
 import { visibleFacts, visibleNotes } from './scope.js';
@@ -162,7 +164,7 @@ export function pingGuard(text, guild, noPing) {
   return ids;
 }
 // isOp: the asker is an operator at all.
-export function contextNotes({ qText, probe = qText, operator, isOp = operator, askerName, askerId, channelId, dry = false, place, guild, reminders }) {
+export function contextNotes({ qText, probe = qText, operator, isOp = operator, askerName, askerId, channelId, dry = false, place, guild, reminders, browserRuns = '' }) {
   let out = '';
   const waiting = operator && askerId ? pendingHere(channelId, { dry }) : [];
   const who = (p) => (p.operator_id === askerId ? askerName : guild?.members?.cache?.get(p.operator_id)?.displayName || 'another operator');
@@ -171,6 +173,9 @@ export function contextNotes({ qText, probe = qText, operator, isOp = operator, 
   // Admin-sounding asks the bot can't act on here: a plain no, never a reinterpretation ("archive #x" is not "show me #x").
   if (!operator && !isOp && isAdminAsk(qText)) out += `\n\nNote: this may be a server-admin request. ${askerName} is not an operator. If they want you to change the server (archive, delete, lock, roles, bans...), say in one line that you can't do it for them and name who can, as plain names without @ (${names}); they won't be pinged. Don't reinterpret it as a different request and don't dump the channel's content. If it's just a question (how-to, opinion), answer it.`;
   if (reminders && /remind|schedul|ping|nag|recurr|daily|every|stop/i.test(qText || '')) out += `\n\nScheduled reminders touching this place (live database records; this is the truth):\n${reminders}`;
+  // "Can't you only play once a day? Did you really do two?" (Dec 12): the record goes next to the question, because
+  // the bot's own earlier lines in the chat had already said "two dives, a fresh VM resets the limit".
+  if (browserRuns && BROWSER_TALK.test(`${qText || ''} ${probe || ''}`)) out += `\n\nYour browser runs in this place (live database records of what each run was asked and what it reported; this is the truth about them, and your earlier replies in this chat may be wrong; if one was, say so in a few words):\n${browserRuns}\nEach run is a new browser session on the same saved profile (cookies, logins, site storage), so a site remembers earlier runs: a new session or "fresh VM" never resets that or gets around a once-a-day limit. If anyone in the chat, you included, said it does, that was wrong; say what the record shows.`;
   if (ROLE_STATE_Q.test(probe || qText || '') && /\broles?\b|\bfdes?\b|\bmts\b|\bvps?\b|\bpresident\b/i.test(probe || qText || '')) {
     const facts = liveRoleFacts(guild);
     if (facts) out += `\n\nLive role state, read from Discord just now (the only source for role colors and holders; earlier messages in this channel, yours included, may be wrong, and if one of yours was, say it was wrong in a few words):\n${facts}`;
@@ -387,6 +392,7 @@ export async function handleQuestion({ client, source, message, interaction, que
     } catch {}
     const vis = makeVisibility(guild, member, place || mode);
     const reminders = await remindersHere({ channelId: channel.id, asker: { id: userId }, vis });
+    const runs = browserRunsHere(channel.id);
     const channelMapText = place ? channelMap(place, guild, { q }) : '';
     const operator = isOperator(member) && !!place;
 
@@ -402,11 +408,11 @@ export async function handleQuestion({ client, source, message, interaction, que
     // Layer 1, the router: what kind of ask this is decides the path (effort, model, memory read, fact-check, prompt).
     route = planRoute({ qText: stripped || isInt ? qText : '', message: isInt ? null : message, place, member, channelId: channel.id, recent: contextText.slice(-1500) });
     if (route.slim || route.archive === false) archive = null;
-    const system = systemPrompt({ mode, place, channelMapText, reminders, operator, operatorNames: operator ? operatorNames(guild) : null, asker: { id: userId, name: askerName }, channelName, facts, notes, briefing: route.slim ? null : briefing, archive, events, usedToday, cap: capFor(member), emojis: mode === 'public' ? serverEmojis(guild) : [], slim: route.slim, question: qText });
+    const system = systemPrompt({ mode, place, channelMapText, reminders, browserRuns: runs.text, operator, operatorNames: operator ? operatorNames(guild) : null, asker: { id: userId, name: askerName }, channelName, facts, notes, briefing: route.slim ? null : briefing, archive, events, usedToday, cap: capFor(member), emojis: mode === 'public' ? serverEmojis(guild) : [], slim: route.slim, question: qText });
 
     // An empty ping is about whatever the chat was just discussing: let the last few lines pick the notes.
     const probe = stripped ? qText : contextText.split('\n').slice(-6).join(' ');
-    contextText += contextNotes({ qText, probe, operator, isOp: isOperator(member), askerName, askerId: userId, channelId: channel.id, place, guild, reminders });
+    contextText += contextNotes({ qText, probe, operator, isOp: isOperator(member), askerName, askerId: userId, channelId: channel.id, place, guild, reminders, browserRuns: runs.text });
     // Caught up after a restart: say nothing about it unless it's been a while, and read what came after.
     const lateMin = isInt ? 0 : Math.round((Date.now() - message.createdTimestamp) / 60000);
     if (lateMin >= 2) contextText += `\n\nNote: this message came in ${lateMin} min ago while you were restarting. Answer it now. If the chat after it already settled it, keep it to one line.`;
@@ -417,6 +423,8 @@ export async function handleQuestion({ client, source, message, interaction, que
       isAdmin: admin, isOperator: isOperator(member), answerId: isInt ? interaction.id : message.id, triggerMessageId: isInt ? null : message.id, mode, place, vis, question: qText, adminAsk: isAdminAsk(qText),
       corpus: [system, qText, contextText], // fetch_url may only open URLs that appear in here
       route, layers: [],
+      // A browser run here in the last day: replies that talk about runs get the fact-check against BROWSER RUNS.
+      browserRecent: !!runs.text,
       // Tools that post mid-answer (the browser's live link, a take-over request) and attach files (its final
       // screenshot rides with the reply).
       files: [],

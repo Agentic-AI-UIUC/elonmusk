@@ -181,3 +181,58 @@ test('out of steps: the report keeps what it got done, and a looping one gives w
   const broken = await _test.wrapUp(setup(), { goal: 'play', why: 'time', ask: async () => { throw new Error('model down'); } });
   assert.match(broken, /^Ran out of time after 60 steps before finishing\.\nIts notes:/);
 });
+
+test('a run that only found an earlier result is no success: the driver is told, and the report says what didn\'t happen', async () => {
+  const { reportHeader, NOT_NOW } = await import('../src/browser.js');
+  const p = _test.driverPrompt({ asker: 'Ada', place: '#general' });
+  assert.match(p, /from before this run .*is not success/);
+  assert.match(_test.DRIVER_TOOLS.find((t) => t.function.name === 'done').function.description, /from before this run is not success/);
+  const stale = 'The daily puzzle was already complete in this browser (one play per day), so I could not start a new run. Final screen is the completed results. Score: 410.';
+  assert.match(reportHeader({ success: true, summary: stale }), /^Finished in the browser, but its report says part of the ask did not happen/);
+  assert.equal(reportHeader({ success: true, summary: 'Submitted the form. Confirmation: "Thanks, Grace, you\'re registered."' }), 'Done in the browser');
+  assert.equal(reportHeader({ success: false, summary: 'Stopped at the login page.' }), 'Not finished in the browser');
+  for (const s of ['already played today', 'I wasn\'t able to submit it', 'blocked by a paywall', 'did not start']) assert.match(s, NOT_NOW, s);
+  for (const s of ['Played all 7 rounds, final score 520', 'Signed Linus up; the page says "You\'re in"']) assert.doesNotMatch(s, NOT_NOW, s);
+});
+
+test('the run record: this place\'s runs only, newest first, from the last day, with what each reported', async () => {
+  const { q } = await import('../src/db.js');
+  const { browserRunsHere } = await import('../src/browser.js');
+  const now = Date.UTC(2026, 11, 13, 6, 0, 0);
+  const add = (at, channel, asker, goal, status, summary) => q('INSERT INTO browser_tasks (at, ended_at, day, asker_name, channel_id, goal, status, summary, steps, url) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .run(at, at + 60_000, '2026-12-13', asker, channel, goal, status, summary, 12, 'https://game.example/');
+  add(now - 30 * 3600_000, 'RUNS-G', 'Ada', 'old run', 'done', 'yesterday');
+  add(now - 3 * 3600_000, 'RUNS-G', 'Ada', 'Play today\'s puzzle', 'done', 'Played all 7 rounds. Score 410.');
+  add(now - 2 * 3600_000, 'RUNS-G', 'Grace', 'Play it again with a new strategy', 'done', 'The puzzle was already complete in this browser, so I could not start a new run.');
+  add(now - 1 * 3600_000, 'RUNS-STAFF', 'Linus', 'staff-only task', 'done', 'staff-only result');
+  const r = browserRunsHere('RUNS-G', { now });
+  const lines = r.text.split('\n').filter((l) => l.startsWith('- '));
+  assert.equal(lines.length, 2, 'a day back, this place only');
+  assert.match(lines[0], /Grace.*finished, but its report says part of the ask did not happen/);
+  assert.match(lines[1], /Ada.*-> done/);
+  assert.match(r.text, /What it reported: The puzzle was already complete/);
+  assert.ok(!/staff-only|old run/.test(r.text), 'another place\'s run or an old one leaked');
+  assert.equal(r.latestAt, now - 2 * 3600_000 + 60_000);
+  assert.deepEqual(browserRunsHere('NOWHERE', { now }), { text: '', latestAt: 0 });
+  assert.deepEqual(browserRunsHere(null, { now }), { text: '', latestAt: 0 });
+});
+
+test('the prompt carries the run record and how the browser works; the fact-check reads the record whole', async () => {
+  const { systemPrompt } = await import('../src/prompt.js');
+  const { evidencePack } = await import('../src/verify.js');
+  const runs = '- Sun 1:36 AM, asked by Grace: "Play it again" -> finished, but its report says part of the ask did not happen, 17 steps.\n  What it reported: already complete, could not start a new run.';
+  const sys = systemPrompt({ mode: 'public', asker: { id: '1', name: 'Ada' }, browserRuns: runs });
+  assert.match(sys, /=== BROWSER RUNS asked for in this place[^\n]*===\nWhat your browser actually did/);
+  assert.ok(!systemPrompt({ mode: 'public', asker: { id: '1', name: 'Ada' } }).includes('=== BROWSER RUNS'), 'no block without runs');
+  const pack = evidencePack(sys, 'Two dives today, a fresh VM gets around the cap.', 'didn\'t you only play once?');
+  assert.match(pack.stable, /BROWSER RUNS[\s\S]*could not start a new run/);
+});
+
+test('a question about the runs gets the record right next to it; other asks don\'t', async () => {
+  const { contextNotes } = await import('../src/answer.js');
+  const runs = '- Sun 1:36 AM, asked by Grace: "Play it again" -> finished, but its report says part of the ask did not happen, 17 steps.\n  What it reported: already complete, could not start a new run.';
+  const note = contextNotes({ qText: 'wait can\'t you only play it once a day?? did you actually do two dives', askerName: 'Ada', askerId: '1', channelId: 'G', browserRuns: runs });
+  assert.match(note, /Your browser runs in this place \(live database records[\s\S]*could not start a new run[\s\S]*same saved profile/);
+  assert.ok(!contextNotes({ qText: 'how did you build a trillion dollar company', askerName: 'Ada', askerId: '1', channelId: 'G', browserRuns: runs }).includes('browser runs'), 'unrelated banter gets no record');
+  assert.ok(!contextNotes({ qText: 'did you play it twice', askerName: 'Ada', askerId: '1', channelId: 'G' }).includes('browser runs'), 'no runs here, no note');
+});

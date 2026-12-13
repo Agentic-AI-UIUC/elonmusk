@@ -20,6 +20,7 @@ Flag a claim only if:
 - the evidence holds something that clearly changes the answer and the draft ignores it (for example a newer decision), or
 - it names or quotes a channel, thread or conversation that the audience of this place can't read (the EVIDENCE only holds what they can read), or
 - it claims to be a bot, an AI or an assistant, or names a model other than Grok as what it runs on.
+The BROWSER RUNS block and any browser_task result are what the bot's own browser did, run by run. A draft that says it played, did, submitted or scored something those reports say didn't happen, counts more runs than they show, or passes off an earlier run's result as new is contradicted by them. Every run is a new session on the same saved profile (cookies, site storage), so a draft saying a fresh session, VM or run resets what a site remembers or gets around a once-a-day limit is contradicted too.
 The BOT SETTINGS block is the bot's live config (its question limits). It beats anything said about them in chat or the archive, including the bot's own earlier replies, which may quote old values.
 Discord rule to apply: kick, ban, timeout, manage roles, manage server and administrator are server-wide powers that only a role's own permissions grant. A channel or category override can't give them, so "role X can kick or ban" is contradicted when the live state lists no such role-level power for X (and no Administrator).
 The evidence is incomplete: long lists get cut, the writer may have read messages you can't see, and the live state shows only part of each role's permissions and of the channel list. "Not listed" or "nothing mentions it" is not a contradiction, so never flag a name, role, permission, channel or decision only for missing support. When unsure, don't flag. Don't flag general knowledge, web facts from tool results, opinions or wording.
@@ -49,6 +50,7 @@ export function holdsUp(issue) {
 
 // Worth checking: anything with server facts in it. Short banter and pure code answers pass straight through.
 const FACTY = /\d|#[\w-]+|@\w|\b(?:roles?|colou?rs?|perms?|permissions?|channels?|threads?|president|vps?|fdes?|mts|board|exec|deadlines?|applications?|events?|announce\w*|decid\w*|built|won|winners?)\b/i;
+export const BROWSER_TALK = /\b(?:browser|vms?|sessions?|replays?|runs?|dives?|play|played|playing|games?|scored?|screenshots?|tried|attempts?|rounds?)\b/i;
 const ACTED = /\b(?:done|created|granted|added|set|assigned|removed|deleted|updated|applied|scheduled|posted|moved|marked|changed|edited|commented)\b/i;
 // Who holds which title: "Ada is FDE I" went out in #general on the Dec 10 eval, unchecked (public answers skip
 // the check to stay fast) and wrong (he holds FDE II). Live roles settle it, so a public answer from the history
@@ -56,11 +58,15 @@ const ACTED = /\b(?:done|created|granted|added|set|assigned|removed|deleted|upda
 export const ROLE_CLAIM = /(?:<@!?\d+>|@[\w.-]{2,}|\b[A-Z][\w'’-]+)\s+(?:is|was|are|were|holds?|has|got|became|stays?|remains?)\s+(?:(?:the|an?|now|still|our|club|currently|also)\s+){0,2}(?:fde\s*(?:iii|ii|i|[123])\b|president|vice president|vps?\b|co-?founder|founder|mts\b|exec\b|on (?:the )?(?:board|exec|mts)|treasurer|secretary)/i;
 // claimsOnly: the router sent this ask down a path without the fact-check (banter, code, web), so only replies that
 // say something was done get checked. peopleClaims: a history answer, where a title put on a person is checked too.
-export function shouldVerify(out, { trace = [], operator = false, history = false, question = '', claimsOnly = false, peopleClaims = false } = {}) {
+export function shouldVerify(out, { trace = [], operator = false, history = false, question = '', claimsOnly = false, peopleClaims = false, browserRecent = false } = {}) {
   if (!cfg.verify.enabled) return false;
   const t = String(out || '').trim();
   if (!t) return false;
-  if (trace.some((x) => x.kind === 'admin') || (ACTED.test(t) && (!claimsOnly || trace.some((x) => x.kind !== 'read')))) return true;
+  // A browser run is a real-world result: the report gets checked against what the run returned, on every route.
+  if (trace.some((x) => x.kind === 'admin' || x.kind === 'browser') || (ACTED.test(t) && (!claimsOnly || trace.some((x) => x.kind !== 'read')))) return true;
+  // Talk about runs when this place had one in the last day: checked against the BROWSER RUNS record (Dec 12's banter
+  // turned one replayed result into "two dives today" across six unchecked replies).
+  if (browserRecent && BROWSER_TALK.test(t)) return true;
   if (claimsOnly) return peopleClaims && ROLE_CLAIM.test(t);
   if (/^```/.test(t) && !operator) return false;
   if (t.length >= 50 && (trace.length || operator || history)) return true;
@@ -94,7 +100,7 @@ export const dryRunNote = (trace = []) => trace.some((t) => /^\[dry run\]/.test(
 // facts) and, from the big ones (archive, briefings, docs, people, regulars), only the lines that share a name, a
 // number, a channel, a ref or a quote with the draft or the question. Everything in it comes from the prompt the
 // writer was given for this audience, so the pack can't hold anything the audience may not read.
-const WHOLE = /^(?:CLUB STRUCTURE|SERVER ROLES|PLACE|CHANNEL MAP|SCHEDULED REMINDERS|CLUB EVENTS)/;
+const WHOLE = /^(?:CLUB STRUCTURE|SERVER ROLES|PLACE|CHANNEL MAP|SCHEDULED REMINDERS|CLUB EVENTS|BROWSER RUNS)/;
 const MATCHED = { ARCHIVE: [80, 24000], 'MTS BRIEFING': [25, 6000], 'SERVER BRIEFING': [20, 5000], DOCS: [20, 6000], PEOPLE: [20, 6000], 'SERVER REGULARS': [16, 5000], 'CLUB (': [15, 4000], 'MAINTAINER NOTES': [12, 3000] };
 export function splitBlocks(system) {
   const out = [];

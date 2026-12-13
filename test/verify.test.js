@@ -89,3 +89,12 @@ test('a public history answer that puts a title on a person gets checked; banter
   assert.equal(shouldVerify('Linus is FDE I.', { claimsOnly: true, peopleClaims: false }), false, 'lookups and banter keep the fast path');
   assert.equal(shouldVerify('Factorio', { claimsOnly: true, peopleClaims: true }), false);
 });
+
+test('a browser run gets the fact-check on every route, and so does talk about a recent run', () => {
+  const ran = [{ kind: 'browser', name: 'browser_task' }];
+  assert.equal(shouldVerify('Used the strategy for the deep cuts. Still 410.', { claimsOnly: true, trace: ran }), true, 'the report of a run is checked');
+  assert.equal(shouldVerify('Different dive, same strat. 410 still holds.', { claimsOnly: true }), false, 'no recent run: banter stays fast');
+  assert.equal(shouldVerify('Different dive, same strat. 410 still holds.', { claimsOnly: true, browserRecent: true }), true);
+  assert.equal(shouldVerify('Yup. A fresh VM per run resets everything.', { claimsOnly: true, browserRecent: true }), true);
+  assert.equal(shouldVerify('First principles. Delete the dumb parts.', { claimsOnly: true, browserRecent: true }), false, 'banter about something else stays fast');
+});

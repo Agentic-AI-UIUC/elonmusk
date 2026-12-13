@@ -290,7 +290,7 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
       }
       // Fact-check layer: the draft against this answer's tool results, live server state, the memory layer and
       // the chat. One rewrite if it finds something unsupported; never blocks the reply if the check fails.
-      if (out && !verified && ctx && !ctx.noVerify && shouldVerify(out, { trace, operator: adminOk(ctx), history: !!ctx.historyQ, question, claimsOnly: route ? !route.verify : false, peopleClaims: !!route && ['recall', 'research', 'general'].includes(route.kind) })) {
+      if (out && !verified && ctx && !ctx.noVerify && shouldVerify(out, { trace, operator: adminOk(ctx), history: !!ctx.historyQ, question, claimsOnly: route ? !route.verify : false, peopleClaims: !!route && ['recall', 'research', 'general'].includes(route.kind), browserRecent: !!ctx.browserRecent })) {
         verified = true;
         const evidence = await recallEvidence(ctx);
         let lessons = '';
