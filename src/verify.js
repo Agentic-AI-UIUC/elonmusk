@@ -41,12 +41,18 @@ export function holdsUp(issue) {
   const [claim, ...rest] = String(issue).split('->');
   const why = rest.join('->');
   if (!why.trim() || /\bcontradict/i.test(why) || !MISSING.test(why)) return true;
+  // A picture described when the writer saw none is invented, not the checker seeing too little.
+  if (NO_IMAGE.test(why)) return true;
   // "Notion updated. -> nothing supports this (no tool result shows any update)" was dropped as missing support on
   // Dec 11 and went out as a false claim. An action with no tool behind it is never the checker seeing too little.
   if (/\bno (?:tool|action)\b/i.test(why) || SELF_ACTION.test(claim.trim())) return true;
   // Made-up links and quotes still count: those are never "the writer saw something the checker didn't".
   return SELF.test(claim) || /https?:\/\/|["“”]/.test(claim) || /\b(?:can'?t read|cannot read|audience|private)\b/i.test(why);
 }
+
+// A draft that says what a picture shows ("the screenshot shows...", "the new screenshot is another capture of...").
+export const IMAGE_SHOWS = /\b(?:screenshots?|screen ?shots?|images?|pics?|pictures?|photos?|memes?|emojis?|stickers?)\b[^.!?\n]{0,80}?\b(?:shows?|showing|says?|reads?|holding|holds|display\w*|depict\w*|captur\w*|features?|contains?)\b/i;
+const NO_IMAGE = /\bno (?:image|picture|screenshot|photo|emoji)s?\b[^.;]{0,40}?\b(?:attached|seen|shared|sent|given|loaded|visible)\b|\bsaw no (?:image|picture|screenshot)/i;
 
 // Worth checking: anything with server facts in it. Short banter and pure code answers pass straight through.
 const FACTY = /\d|#[\w-]+|@\w|\b(?:roles?|colou?rs?|perms?|permissions?|channels?|threads?|president|vps?|fdes?|mts|board|exec|deadlines?|applications?|events?|announce\w*|decid\w*|built|won|winners?)\b/i;
@@ -58,7 +64,9 @@ const ACTED = /\b(?:done|created|granted|added|set|assigned|removed|deleted|upda
 export const ROLE_CLAIM = /(?:<@!?\d+>|@[\w.-]{2,}|\b[A-Z][\w'’-]+)\s+(?:is|was|are|were|holds?|has|got|became|stays?|remains?)\s+(?:(?:the|an?|now|still|our|club|currently|also)\s+){0,2}(?:fde\s*(?:iii|ii|i|[123])\b|president|vice president|vps?\b|co-?founder|founder|mts\b|exec\b|on (?:the )?(?:board|exec|mts)|treasurer|secretary)/i;
 // claimsOnly: the router sent this ask down a path without the fact-check (banter, code, web), so only replies that
 // say something was done get checked. peopleClaims: a history answer, where a title put on a person is checked too.
-export function shouldVerify(out, { trace = [], operator = false, history = false, question = '', claimsOnly = false, peopleClaims = false, browserRecent = false } = {}) {
+// imageBlind: the writer saw no picture for this answer, so a description of one is checked (Dec 14: an empty ping
+// got "the new screenshot shows ..." for a screenshot the bot never loaded).
+export function shouldVerify(out, { trace = [], operator = false, history = false, question = '', claimsOnly = false, peopleClaims = false, browserRecent = false, imageBlind = false } = {}) {
   if (!cfg.verify.enabled) return false;
   const t = String(out || '').trim();
   if (!t) return false;
@@ -67,6 +75,7 @@ export function shouldVerify(out, { trace = [], operator = false, history = fals
   // Talk about runs when this place had one in the last day: checked against the BROWSER RUNS record (Dec 12's banter
   // turned one replayed result into "two dives today" across six unchecked replies).
   if (browserRecent && BROWSER_TALK.test(t)) return true;
+  if (imageBlind && IMAGE_SHOWS.test(t)) return true;
   if (claimsOnly) return peopleClaims && ROLE_CLAIM.test(t);
   if (/^```/.test(t) && !operator) return false;
   if (t.length >= 50 && (trace.length || operator || history)) return true;
@@ -163,10 +172,18 @@ export function evidencePack(system, draft, question) {
   return { stable: whole.join('\n\n'), matched: matched.join('\n\n') };
 }
 
+// The IMAGES part of the evidence. images: { seen, note }, the pictures the writer looked at (the check can't see them).
+export function imagesPart(images, draft = '') {
+  if (!images) return '';
+  if (images.seen > 0) return `Images: the writer saw ${images.seen} picture(s) that you can't see:\n${images.note || '(sources not recorded)'}\nThe question is about them. What the draft says they show (text, names, people, objects, UI) is the writer's own reading: never flag it for missing support or as off-topic.`;
+  if (IMAGE_SHOWS.test(String(draft))) return 'Images: the writer saw no picture for this answer. A draft that says what a picture, screenshot or emoji shows (its text, names, people, objects) is invented: flag it as "<the claim> -> no image was attached to this answer".';
+  return '';
+}
+
 // Returns { ok, issues, ms } or null when the check couldn't run (it never blocks a reply).
 // system: the writer's own system prompt; the check reads the pack cut from it (see evidencePack), under its own
-// conversation id so the place's stable blocks stay cached between checks.
-export async function verifyDraft({ question, draft, askerName, placeLabel, trace = [], live = '', evidence = '', recent = '', lessons = '', audience = '', system = '', convId }) {
+// conversation id so the place's stable blocks stay cached between checks. images: as in imagesPart.
+export async function verifyDraft({ question, draft, askerName, placeLabel, trace = [], live = '', evidence = '', recent = '', lessons = '', audience = '', system = '', convId, images = null }) {
   const tools = trace.map((t) => `- ${t.name}(${truncate(JSON.stringify(t.args || {}), 300)}) returned: ${truncate(t.full || t.result || '', 2500)}`).join('\n');
   const parts = [
     `QUESTION from ${askerName || 'someone'} in ${placeLabel || 'a channel'}${audience ? ` (readable by ${audience})` : ''}: ${question}`,
@@ -174,6 +191,7 @@ export async function verifyDraft({ question, draft, askerName, placeLabel, trac
     'EVIDENCE',
     `Tool calls made while writing this answer:\n${tools || '(none)'}`,
     dryRunNote(trace),
+    imagesPart(images, draft),
     live ? `Live server state, read from Discord just now (partial):\n${truncate(live, 30000)}` : '',
     evidence ? `Memory layer (it read the full message history this audience can see):\n${truncate(evidence, 9000)}` : '',
     recent ? `Recent chat in this channel (oldest first; messages from "Elon Musk" are the bot's own earlier replies and are NOT evidence):\n${truncate(recent, 9000)}` : '',

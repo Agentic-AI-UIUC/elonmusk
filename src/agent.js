@@ -290,13 +290,13 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
       }
       // Fact-check layer: the draft against this answer's tool results, live server state, the memory layer and
       // the chat. One rewrite if it finds something unsupported; never blocks the reply if the check fails.
-      if (out && !verified && ctx && !ctx.noVerify && shouldVerify(out, { trace, operator: adminOk(ctx), history: !!ctx.historyQ, question, claimsOnly: route ? !route.verify : false, peopleClaims: !!route && ['recall', 'research', 'general'].includes(route.kind), browserRecent: !!ctx.browserRecent })) {
+      if (out && !verified && ctx && !ctx.noVerify && shouldVerify(out, { trace, operator: adminOk(ctx), history: !!ctx.historyQ, question, claimsOnly: route ? !route.verify : false, peopleClaims: !!route && ['recall', 'research', 'general'].includes(route.kind), browserRecent: !!ctx.browserRecent, imageBlind: !!ctx.images && !ctx.images.seen })) {
         verified = true;
         const evidence = await recallEvidence(ctx);
         let lessons = '';
         try { lessons = lessonsBlock(ctx.place); } catch {}
         const audience = !ctx.place ? '' : ctx.place.public ? 'everyone in the server' : ctx.place.kind === 'mts' ? 'the MTS team' : `a private group of ${ctx.place.readerCount || 'a few'} people`;
-        const v = await verifyDraft({ question, draft: out, askerName, placeLabel: ctx.place?.label, trace, live: safeLive(ctx), evidence: evidence?.text || '', recent: ctx.recent || '', lessons, audience, system: sys, convId: ctx.convId });
+        const v = await verifyDraft({ question, draft: out, askerName, placeLabel: ctx.place?.label, trace, live: safeLive(ctx), evidence: evidence?.text || '', recent: ctx.recent || '', lessons, audience, system: sys, convId: ctx.convId, images: ctx.images || null });
         ctx.verdict = v;
         if (v?.usage) (ctx.layers ||= []).push(layerUse('verify', v, v.ms));
         if (v && !v.ok) {

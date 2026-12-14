@@ -116,7 +116,9 @@ export function routeAsk(question, { images = 0, operator = false, adminAsk = fa
   const why = [];
   let kind;
   const yesNo = /^\s*(?:y|ye|yes|yep|yeah|yup|sure|ok(?:ay)?|do it|go ahead|go for it|send it|confirm(?:ed)?|approved?|no|nope|nah|cancel|stop|don'?t)\b[\s.!]*$/i.test(t);
-  if (!t || /^\(They pinged you with no message/.test(t)) { kind = 'banter'; why.push('empty ping'); }
+  // An empty ping right after a screenshot (theirs, or the one they replied to) is "look at this".
+  if ((!t || /^\(They pinged you with no message/.test(t)) && images > 0) { kind = 'image'; why.push(`empty ping, ${images} image(s)`); }
+  else if (!t || /^\(They pinged you with no message/.test(t)) { kind = 'banter'; why.push('empty ping'); }
   else if (operator && (adminAsk || (pendingAdmin && yesNo))) { kind = 'admin'; why.push(adminAsk ? 'admin ask' : 'yes/no to a parked action'); }
   else if (images > 0) { kind = 'image'; why.push(`${images} image(s)`); }
   else if (isNotionAsk(t)) { kind = 'task'; why.push('notion edit'); }

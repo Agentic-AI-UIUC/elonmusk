@@ -22,6 +22,7 @@ import { visibleFacts, visibleNotes } from './scope.js';
 import { semanticWindows, fmtWindow } from './tools.js';
 import { eventsBlock } from './events.js';
 import { checkLinks } from './links.js';
+import { gatherImages } from './images.js';
 
 const NO_MENTIONS = { parse: [], repliedUser: false };
 // Replies from before the Elon persona switch said "I'm the Agentic AI club bot"; keep them out of context.
@@ -153,6 +154,12 @@ export async function buildContext(message, client, place = null) {
   return parts.join('\n');
 }
 
+// Which pictures came with the ask and from where, so the answer reads the right one (and says whose it is).
+export function imagesNote(pics) {
+  if (!pics?.note) return '';
+  return `\n\nImages with this ask (you can see them, in this order):\n${pics.note}\nAnswer from what they actually show: read their text, names and UI. If they don't settle the question, say what they do show.`;
+}
+
 // Notes appended to the context for specific situations (kept here so scripts/ask.js matches live answers).
 const ADMIN_ASK = /\b(archive|unarchive|delete|remove|lock|unlock|rename|create|make|move|clean ?up|purge|wipe|ban|unban|kick|warn|timeout|mute|slowmode|pin|lockdown|automod|giveaway|starboard|ticket|clone)\b[^\n]{0,40}(?:\b(?:channels?|threads?|categor(?:y|ies)|roles?|messages?|him|her|them|server|discord)\b|#[\w-]+|<#\d+>)|\b(ban|kick|timeout|mute)\s+\S+|\b(give|assign|add|remove|take)\b[^\n]{0,30}\brole\b|\bauto[- ]?(assign|role)/i;
 export const isAdminAsk = (q) => ADMIN_ASK.test(q || '');
@@ -201,8 +208,9 @@ export function liveRoleFacts(guild, { perms = false } = {}) {
 }
 
 // Router input for an ask: images, operator, a parked admin action, the place and the recent chat.
-export function planRoute({ qText, message = null, place, member, channelId, recent = '', dry = false }) {
-  const images = [...(message?.attachments?.values?.() ?? [])].filter((a) => a.contentType?.startsWith('image/')).length;
+// images: how many pictures the ask is about (gatherImages); without it, the ones attached to the message.
+export function planRoute({ qText, message = null, place, member, channelId, recent = '', dry = false, images = null }) {
+  if (images == null) images = [...(message?.attachments?.values?.() ?? [])].filter((a) => a.contentType?.startsWith('image/')).length;
   const operator = isOperator(member) && !!place;
   let pendingAdmin = false;
   try { pendingAdmin = operator && pendingHere(channelId, { dry }).length > 0; } catch {}
@@ -257,22 +265,6 @@ export function layerTotals(ctx) {
 // Questions about the club's structure, roles and joining (the restructure). Broad on purpose: the note it adds
 // only says where the answer comes from and how much detail to give.
 export const STRUCTURE_Q = /\b(restructur\w*|member ?roles?|membership|members?|fdes?|forward[- ]deployed|mts|vps?|vice president|board|exec|join(?:ing)?|apply|applica\w*|selection|recruit\w*|roles?|positions?|spots?|info night|deadlines?|president|structure|organi[sz]ation|public server|private server|client threads?|get into|get in|harder|selective|competitive|how many|acceptance|accept(?:ed|ing)?|interview\w*|power ?day)\b/i;
-
-async function getImages(message) {
-  const out = [];
-  const atts = [...(message?.attachments?.values?.() ?? [])]
-    .filter((a) => a.contentType?.startsWith('image/') && a.size <= 5 * 1024 * 1024).slice(0, 3);
-  for (const a of atts) {
-    try {
-      const res = await fetch(a.url);
-      if (!res.ok) continue;
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.length > 5 * 1024 * 1024) continue;
-      out.push(`data:${a.contentType.split(';')[0]};base64,${buf.toString('base64')}`);
-    } catch {}
-  }
-  return out;
-}
 
 // MTS members get the bigger daily allowance wherever they ask; everyone else gets the public one.
 export function capFor(member) { return isMts(member) ? cfg.perUserDailyLimit : cfg.publicPerUserDailyLimit; }
@@ -398,21 +390,26 @@ export async function handleQuestion({ client, source, message, interaction, que
 
     let contextText = '';
     let images = [];
+    let pics = null;
     if (!isInt) {
       contextText = await buildContext(message, client, place);
-      images = await getImages(message);
+      // The pictures this ask is about: its own, the one it replies to, the asker's post from just before, an emoji.
+      pics = await gatherImages(message, { question: qText, askerId: userId, botId: client.user.id, actionAsk: isAdminAsk(qText) }).catch((e) => { console.error('[images]', e.message); return null; });
+      images = pics?.urls || [];
+      if (pics?.picks.some((p) => p.from !== 'question')) console.log(`[images] ${place?.label || channel.id}: ${pics.picks.map((p) => p.from).join(', ')}`);
     } else {
       // Slash commands: same place-aware context, without a triggering message.
       contextText = await buildContext({ channel, channelId: channel.id, id: '0', createdTimestamp: Date.now() }, client, place).catch(() => '');
     }
     // Layer 1, the router: what kind of ask this is decides the path (effort, model, memory read, fact-check, prompt).
-    route = planRoute({ qText: stripped || isInt ? qText : '', message: isInt ? null : message, place, member, channelId: channel.id, recent: contextText.slice(-1500) });
+    route = planRoute({ qText: stripped || isInt ? qText : '', message: isInt ? null : message, place, member, channelId: channel.id, recent: contextText.slice(-1500), images: isInt ? 0 : images.length });
     if (route.slim || route.archive === false) archive = null;
     const system = systemPrompt({ mode, place, channelMapText, reminders, browserRuns: runs.text, operator, operatorNames: operator ? operatorNames(guild) : null, asker: { id: userId, name: askerName }, channelName, facts, notes, briefing: route.slim ? null : briefing, archive, events, usedToday, cap: capFor(member), emojis: mode === 'public' ? serverEmojis(guild) : [], slim: route.slim, question: qText });
 
     // An empty ping is about whatever the chat was just discussing: let the last few lines pick the notes.
     const probe = stripped ? qText : contextText.split('\n').slice(-6).join(' ');
     contextText += contextNotes({ qText, probe, operator, isOp: isOperator(member), askerName, askerId: userId, channelId: channel.id, place, guild, reminders, browserRuns: runs.text });
+    contextText += imagesNote(pics);
     // Caught up after a restart: say nothing about it unless it's been a while, and read what came after.
     const lateMin = isInt ? 0 : Math.round((Date.now() - message.createdTimestamp) / 60000);
     if (lateMin >= 2) contextText += `\n\nNote: this message came in ${lateMin} min ago while you were restarting. Answer it now. If the chat after it already settled it, keep it to one line.`;
@@ -425,6 +422,8 @@ export async function handleQuestion({ client, source, message, interaction, que
       route, layers: [],
       // A browser run here in the last day: replies that talk about runs get the fact-check against BROWSER RUNS.
       browserRecent: !!runs.text,
+      // What pictures the writer saw, for the fact-check (it can't see them).
+      images: { seen: images.length, note: pics?.note || '' },
       // Tools that post mid-answer (the browser's live link, a take-over request) and attach files (its final
       // screenshot rides with the reply).
       files: [],
