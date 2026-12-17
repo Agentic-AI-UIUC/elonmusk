@@ -251,3 +251,88 @@ test('a question about the runs gets the record right next to it; other asks don
   assert.ok(!contextNotes({ qText: 'how did you build a trillion dollar company', askerName: 'Ada', askerId: '1', channelId: 'G', browserRuns: runs }).includes('browser runs'), 'unrelated banter gets no record');
   assert.ok(!contextNotes({ qText: 'did you play it twice', askerName: 'Ada', askerId: '1', channelId: 'G' }).includes('browser runs'), 'no runs here, no note');
 });
+
+// Dec 17: Strands. The screenshot clip started at (0, 0) in document coordinates, so a scrolled page came back blank.
+function screenRun({ pageX = 0, pageY = 0, w = 1279, h = 712 } = {}) {
+  const sent = [];
+  const mouse = [];
+  const cdp = {
+    send: async (m, p) => {
+      sent.push([m, p]);
+      if (m === 'Page.getLayoutMetrics') return { cssVisualViewport: { pageX, pageY, clientWidth: w, clientHeight: h } };
+      if (m === 'Page.captureScreenshot') return { data: 'SHOT' };
+      return {};
+    },
+    detach: async () => {},
+  };
+  const page = {
+    url: () => 'https://www.nytimes.com/games/strands', isClosed: () => false, waitForLoadState: async () => {}, waitForTimeout: async () => {},
+    mouse: { click: async (x, y) => mouse.push(['click', x, y]), move: async (x, y) => mouse.push(['move', x, y]), down: async () => mouse.push(['down']), up: async () => mouse.push(['up']) },
+    keyboard: { down: async () => {}, up: async () => {} },
+  };
+  const run = new _test.Run('S2', 'G');
+  Object.assign(run, { browser: { isConnected: () => true }, page, context: { pages: () => [page], newCDPSession: async () => cdp } });
+  return { run, sent, mouse };
+}
+
+test('screenshots show what is on screen after a scroll, and clicks land where the screenshot shows', async () => {
+  const { run, sent, mouse } = screenRun({ pageY: 900 });
+  const shot = await _test.computerAct(run, { action: 'screenshot' });
+  assert.equal(shot.image, 'SHOT');
+  const clip = sent.find(([m]) => m === 'Page.captureScreenshot')[1].clip;
+  assert.deepEqual({ x: clip.x, y: clip.y, w: clip.width, h: clip.height, s: clip.scale }, { x: 0, y: 900, w: 1279, h: 712, s: 1 }, 'the clip starts at the scroll position');
+  assert.deepEqual(_test.displaySize(run), { w: 1279, h: 712, s: 1 });
+  await _test.computerAct(run, { action: 'zoom', region: [100, 50, 300, 150] });
+  const zclip = sent.filter(([m]) => m === 'Page.captureScreenshot').at(-1)[1].clip;
+  assert.deepEqual([zclip.x, zclip.y], [100, 950], 'a zoom reads the visible region too');
+
+  // A window wider than asked for (AgentCore has handed out 1456x732): the screenshot is scaled to 1280 wide and a
+  // click on it maps back by the same scale, not 1:1.
+  const wide = screenRun({ w: 1456, h: 732 });
+  await _test.computerAct(wide.run, { action: 'screenshot' });
+  const d = _test.displaySize(wide.run);
+  assert.equal(d.w, 1280);
+  assert.ok(Math.abs(d.s - 1280 / 1456) < 1e-9);
+  await _test.computerAct(wide.run, { action: 'left_click', coordinate: [640, 300] });
+  const [, x, y] = wide.mouse.find((c) => c[0] === 'click');
+  assert.ok(Math.abs(x - 728) < 0.01 && Math.abs(y - 300 * 1456 / 1280) < 0.01, `click at ${x},${y}`);
+  assert.equal(mouse.length, 0);
+});
+
+test('the driver sizes its screen from the real window and knows browser keys and drags', () => {
+  const { run } = screenRun();
+  run.view = { w: 1456, h: 732, scale: 1280 / 1456, iw: 1280, ih: 644 };
+  const computer = _test.driverTools(run).find((t) => t.name === 'computer');
+  assert.deepEqual([computer.display_width_px, computer.display_height_px], [1280, 644]);
+  const p = _test.driverPrompt({ asker: 'Ada', place: '#general', goal: 'play the spangram game on nytimes', run });
+  assert.match(p, /screen 1280x644/);
+  assert.match(p, /F12, DevTools, Ctrl\+Plus\/Minus zoom/);
+  assert.match(p, /left_mouse_down at the start, mouse_move to each point/);
+  assert.match(p, /the screenshot wins/);
+});
+
+test('Strands notes: the right ones are seeded and the wrong "portrait viewport" lesson is gone', async () => {
+  const notes = _test.siteNotes('nytimes.com');
+  assert.ok(notes.some((n) => /not mobile-only/.test(n) && /Continue to Strands/.test(n)), 'how to get to the board');
+  assert.ok(notes.some((n) => /click the last letter again to submit/.test(n)), 'how to enter a word');
+  const { q } = await import('../src/db.js');
+  q('INSERT INTO browser_site_notes (site, note, at, source) VALUES (?, ?, ?, ?)').run('nytimes.com', 'NYT Strands game at /games/strands requires a narrow/portrait viewport (less than ~700px wide) to render the game board.', Date.now(), 'driver');
+  _test.seedNotes();
+  assert.ok(!_test.siteNotes('nytimes.com').some((n) => /narrow\/portrait viewport/.test(n)), 'retracted');
+  const before = q("SELECT COUNT(*) AS n FROM browser_site_notes WHERE source = 'seed'").get().n;
+  _test.seedNotes();
+  assert.equal(q("SELECT COUNT(*) AS n FROM browser_site_notes WHERE source = 'seed'").get().n, before, 'seeds go in once');
+});
+
+test('the driver thinks privately with room to act, and drops thinking cleanly when it is off', () => {
+  const msgs = [{ role: 'user', content: [{ type: 'text', text: 'task' }] }, { role: 'assistant', content: [{ type: 'thinking', thinking: 'x', signature: 's' }, { type: 'tool_use', id: 't1', name: 'done', input: {} }] }];
+  const on = _test.driverRequest({ system: [], tools: [], messages: msgs, think: true });
+  assert.deepEqual(on.thinking, { type: 'adaptive' });
+  assert.ok(on.max_tokens >= 16_000, 'thinking needs room under max_tokens');
+  assert.ok(on.anthropic_beta.includes('computer-use-2025-11-24') && on.anthropic_beta.includes('effort-2025-11-24'));
+  assert.equal(on.messages[1].content[0].type, 'thinking', 'thinking blocks go back unchanged');
+  const off = _test.driverRequest({ system: [], tools: [], messages: msgs, think: false });
+  assert.equal(off.thinking, undefined);
+  assert.ok(!off.messages[1].content.some((b) => b.type === 'thinking'));
+  assert.match(_test.driverPrompt({ asker: 'Ada', place: '#general', goal: 'strands' }), /never write a long analysis as your reply/);
+});

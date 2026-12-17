@@ -177,18 +177,37 @@ async function stopCast(run) {
 
 const SNAP_MAX = 12_000;
 
+// What is on screen right now, in CSS pixels: where the visible part sits in the document (x, y) and its size.
+// Page.captureScreenshot's clip is in document coordinates, so it has to start at the scroll position. Dec 17: the
+// clip started at (0, 0), so every screenshot of a scrolled page came back blank white. On NYT Strands the board runs
+// below the fold, the driver scrolled to it, saw an empty screen, and spent 8 minutes and 79 steps on F12, zoom keys
+// and a hints article before giving up and calling it a "mobile-only" game.
+export async function visibleRect(cdp) {
+  const m = await cdp.send('Page.getLayoutMetrics');
+  const v = m.cssVisualViewport || m.visualViewport;
+  return { x: v.pageX || 0, y: v.pageY || 0, w: Math.max(1, Math.round(v.clientWidth)), h: Math.max(1, Math.round(v.clientHeight)) };
+}
+
+// At most 1280x800 for the model (Claude's computer-use sweet spot). The scale is kept on the run: the computer tool's
+// coordinates are pixels of the latest screenshot and map back to the page by it, whatever size the window came up
+// at (AgentCore has given 1279x712 and 1456x732 for the same 1280x800 request).
+export const shotScale = (w, h) => Math.min(1, 1280 / w, 800 / h);
+const within = (p, ms, what) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`${what} took over ${ms / 1000}s`)), ms).unref?.())]);
 async function screenshotJpeg(run, quality = 60) {
-  // At most 1280x800 for the model (Claude's computer-use sweet spot; the default viewport is exactly that).
   try {
-    const cdp = run.cast?.page === run.page ? run.cast.cdp : await run.context.newCDPSession(run.page);
-    const vp = await run.page.evaluate(() => ({ w: globalThis.innerWidth, h: globalThis.innerHeight }));
-    // The size the model's computer tool was told (displaySize): coordinates it picks map back by this scale.
-    const scale = Math.min(1, 1280 / vp.w, 800 / vp.h);
-    const r = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality, clip: { x: 0, y: 0, width: vp.w, height: vp.h, scale } });
-    if (cdp !== run.cast?.cdp) await cdp.detach().catch(() => {});
-    return r.data;
+    const own = run.cast?.page !== run.page;
+    const cdp = own ? await run.context.newCDPSession(run.page) : run.cast.cdp;
+    try {
+      const v = await within(visibleRect(cdp), 10_000, 'reading the screen size');
+      const scale = shotScale(v.w, v.h);
+      const r = await within(cdp.send('Page.captureScreenshot', { format: 'jpeg', quality, clip: { x: v.x, y: v.y, width: v.w, height: v.h, scale } }), 20_000, 'the screenshot');
+      run.view = { w: v.w, h: v.h, scale, iw: Math.round(v.w * scale), ih: Math.round(v.h * scale) };
+      return r.data;
+    } finally { if (own) await cdp.detach().catch(() => {}); }
   } catch {
     const buf = await run.page.screenshot({ type: 'jpeg', quality, timeout: 15_000 });
+    const vs = run.page.viewportSize() || await run.page.evaluate(() => ({ width: globalThis.innerWidth, height: globalThis.innerHeight })).catch(() => null);
+    if (vs) run.view = { w: vs.width, h: vs.height, scale: 1, iw: vs.width, ih: vs.height };
     return buf.toString('base64');
   }
 }
@@ -455,13 +474,23 @@ const SEED_NOTES = [
   ['krillion.io', 'Krillion\'s official site is https://krillion.io. krillion.org and other look-alikes are NOT Krillion; never play there.'],
   ['krillion.io', 'Daily Dive: the home page starts today\'s dive. 7 prompts ("Name a ..."), each on a ~20-25 s timer: read the prompt, type ONE answer in the input and press Enter in the same turn. No long thinking: an answer that misses the timer scores 0.'],
   ['krillion.io', 'Scoring: rarer valid answers score more (Plankton 10, Schooler 30, Rare 60, Deep cut 85, 100 for the rarest). A wrong or invalid answer scores 0, so pick a rare answer you are sure is valid.'],
+  ['nytimes.com', 'NYT Strands (/games/strands) plays fine in this desktop window: it is not mobile-only. The page tree always carries a hidden "Oh no! We can\u2019t fit everything on your screen. Please rotate your device." notice: ignore it, the screenshot shows the real state. After Play, an ad page can show first: click "Continue to Strands" (bottom right), then close How to Play. The 6x8 letter grid is on the right and its bottom rows sit below the fold, so scroll down a little until all 8 rows show before reading it.'],
+  ['nytimes.com', 'NYT Strands input: click the letters of a word in order (each must touch the last, diagonals count), then click the last letter again to submit; or drag through them with left_mouse_down, mouse_move per letter, left_mouse_up. The spangram touches two opposite sides of the grid. Escape clears a selection.'],
   ['krillion.io', 'One Daily Dive per day per browser profile. If the home page already shows today\'s result (score, depth, percentile, "Copy result"), it was played earlier: report it as already played, not as a new run. KEEP DIVING (/unlimited/classic) gives one extra dive, then asks $5 to unlock: never pay.'],
 ];
+// Notes a run saved that turned out wrong. Dec 17: a Strands run that could only see blank screenshots (the scrolled
+// page bug, see visibleRect) saved "Strands needs a narrow portrait viewport", which would have sent every later run
+// the same wrong way.
+const RETRACTED = [['nytimes.com', /narrow\/portrait viewport|rotate your device/i]];
+// Each seed goes in once, so notes added to SEED_NOTES later reach a database that was seeded before.
 function seedNotes() {
   try {
-    if (q("SELECT COUNT(*) AS n FROM browser_site_notes WHERE source = 'seed'").get().n) return;
+    for (const [site, re] of RETRACTED) {
+      for (const r of q("SELECT id, note FROM browser_site_notes WHERE site = ? AND source != 'seed'").all(site)) if (re.test(r.note)) q('DELETE FROM browser_site_notes WHERE id = ?').run(r.id);
+    }
+    const have = q("SELECT 1 FROM browser_site_notes WHERE source = 'seed' AND site = ? AND note = ?");
     const ins = q('INSERT INTO browser_site_notes (site, note, at, source) VALUES (?, ?, ?, ?)');
-    for (const [site, note] of SEED_NOTES) ins.run(site, note, Date.now(), 'seed');
+    for (const [site, note] of SEED_NOTES) if (!have.get(site, note)) ins.run(site, note, Date.now(), 'seed');
   } catch (e) { console.warn('[browser] seed notes', e.message); }
 }
 seedNotes();
@@ -495,11 +524,13 @@ export function sitesInGoal(goal, startUrl) {
 
 // ---------- the driver: Claude with the computer-use tool plus page tools ----------
 
-// The screen size the model sees. Screenshots are taken at this size, and its click coordinates are mapped back to
-// the real viewport.
-function displaySize() {
+// The screen size the model sees: the latest screenshot's (run.view), or the configured window before the first one.
+// Its click coordinates are pixels of that screenshot and map back to the page by its scale.
+function displaySize(run) {
+  const v = run?.view;
+  if (v) return { w: v.iw, h: v.ih, s: v.scale };
   const b = cfg.browser;
-  const s = Math.min(1, 1280 / b.width, 800 / b.height);
+  const s = shotScale(b.width, b.height);
   return { w: Math.round(b.width * s), h: Math.round(b.height * s), s };
 }
 
@@ -523,14 +554,14 @@ const PAGE_TOOLS = [
   name, description,
   input_schema: { type: 'object', properties: { ...props, ...(name === 'done' || name === 'remember' || name === 'note' ? {} : SAY) }, required },
 }));
-function driverTools() {
-  const d = displaySize();
+function driverTools(run) {
+  const d = displaySize(run);
   return [{ type: 'computer_20251124', name: 'computer', display_width_px: d.w, display_height_px: d.h, enable_zoom: true }, ...PAGE_TOOLS];
 }
 
-function driverPrompt({ asker, place, startUrl, goal }) {
+function driverPrompt({ asker, place, startUrl, goal, run }) {
   const now = new Date().toLocaleString('en-US', { timeZone: cfg.tz, dateStyle: 'full', timeStyle: 'short' });
-  const d = displaySize();
+  const d = displaySize(run);
   const known = Object.entries(KNOWN_SITES).map(([n, u]) => `${n}: ${u}`).join(', ');
   const notes = sitesInGoal(goal, startUrl).map((s) => [s, siteNotes(s)]).filter(([, n]) => n.length)
     .map(([s, n]) => `${s}:\n${n.map((x) => `  - ${x}`).join('\n')}`).join('\n');
@@ -539,8 +570,10 @@ function driverPrompt({ asker, place, startUrl, goal }) {
 How you see and act:
 - Every turn you get the current page: URL, title, open tabs, the accessibility tree with [ref=eN] ids, and a screenshot of the screen.
 - Two ways to act. Page tools (click, type, fill, select, check by ref) are the most reliable on normal web pages: use refs from the LATEST tree only (refs change after every action). The computer tool works on pixels like a person: click at coordinates, drag, scroll, press keys, type into whatever has focus, zoom into a region to read small text. Use it for canvas apps, games, maps, sliders, drag and drop, custom widgets, anything missing from the tree, and whenever a ref click didn't do what you expected. Coordinates are on the ${d.w}x${d.h} screenshot.
-- Look at the screenshot every turn. It is the truth about what is on screen: what's highlighted, what a timer shows, whether a popup is covering things, whether your last action worked. Figure out where things are from it before acting.
-- You can make several calls in one turn when they don't depend on each other's result (fill a field, then press Enter). After a call that changes the page, later calls in the same turn are skipped.
+- Look at the screenshot every turn. It is the truth about what is on screen: what's highlighted, what a timer shows, whether a popup is covering things, whether your last action worked. Figure out where things are from it before acting. The tree can carry text a page hides (a "rotate your device" notice, an off-screen menu): when the tree and the screenshot disagree, the screenshot wins.
+- You can make several calls in one turn when they don't depend on each other's result (fill a field, then press Enter; click every letter of a word in a grid). Screen clicks in one turn all go in unless one opens a new page; a ref tool after a screen click waits for the next turn. After a ref action that changes the page, later calls in the same turn are skipped.
+- Keys go to the page, never to Chrome itself: F12, DevTools, Ctrl+Plus/Minus zoom, Ctrl+L and device-toolbar shortcuts do nothing here. Use goto for a URL and the computer tool's zoom action to read small things. The window size is fixed.
+- Drag along a path (word-search games, sliders, drawing): left_mouse_down at the start, mouse_move to each point in order, left_mouse_up at the end. left_click_drag only goes in a straight line.
 
 Finding the right site:
 - Go to the exact site named in the task. Official sites for names people use: ${known}. A name you don't know: search (https://duckduckgo.com/?q=...) and pick the official domain, and check the page really is that product before doing anything. Never use a look-alike domain or a "similar" site; if the real one is down, stop and say so.
@@ -548,7 +581,7 @@ ${notes ? `\nWhat you learned on these sites before (trust it):\n${notes}\n` : '
 Working well:
 - Be quick and direct. Close cookie banners and popups in the way. If something fails twice, change approach (the other tool type, a different element, a direct URL, the site's own search).
 - Timed things (games, quizzes, countdowns): act on the first turn you see the prompt. Read it, decide fast, type the answer and submit in the same turn. Accuracy matters, but a late answer scores nothing.
-- Puzzles and games: read the state carefully from the screenshot (zoom if it's small), reason it out, act, check the result next turn. Keep going until it is actually solved or over.
+- Puzzles and games: read the state carefully from the screenshot (zoom if it's small), reason it out, act, check the result next turn. Keep going until it is actually solved or over. Think it through privately, then act: never write a long analysis as your reply. Enter each answer as soon as you are sure of it; what the game accepts (letters that lock in, a hint) narrows the rest.
 - You only see the current page. Before leaving a page, note every fact you'll report, copied exactly. Never report a fact from memory.
 - When you work out something non-obvious about a site (where a button lives, the flow that works, a daily limit, a trap), call remember so future runs know it.
 - This browser keeps cookies and logins, so a site may already be signed in. Check before asking for anything.
@@ -567,7 +600,7 @@ export function pwKey(k) {
 // One computer-use action. Returns a string, or { text, image } for screenshot and zoom.
 async function computerAct(run, a) {
   const page = await livePage(run);
-  const d = displaySize();
+  const d = displaySize(run);
   const pt = (c) => {
     if (!Array.isArray(c) || c.length < 2) throw new Error('coordinate must be [x, y]');
     return [Math.max(0, Math.min(d.w - 1, Number(c[0]))) / d.s, Math.max(0, Math.min(d.h - 1, Number(c[1]))) / d.s];
@@ -584,7 +617,9 @@ async function computerAct(run, a) {
       const scale = Math.min(4, 1280 / w, 800 / h);
       const cdp = await run.context.newCDPSession(page);
       try {
-        const shot = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 80, clip: { x: x1, y: y1, width: w, height: h, scale } });
+        // Screen coordinates to document ones: the clip starts at the scroll position (see visibleRect).
+        const v = await visibleRect(cdp);
+        const shot = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 80, clip: { x: v.x + x1, y: v.y + y1, width: w, height: h, scale } });
         return { text: `Zoomed into [${r.join(', ')}]:`, image: shot.data };
       } finally { await cdp.detach().catch(() => {}); }
     }
@@ -650,6 +685,24 @@ function computerSay(a) {
   }
 }
 
+// The driver's request. With thinking on, the model works a puzzle out privately and spends its visible turn acting;
+// max_tokens has to cover the thinking too.
+export function driverRequest({ system, tools, messages, think }) {
+  const b = cfg.browser;
+  const req = { anthropic_version: 'bedrock-2023-05-31', max_tokens: b.maxTokens, system, tools, messages, anthropic_beta: ['computer-use-2025-11-24'] };
+  if (think) {
+    req.thinking = { type: 'adaptive' };
+    req.output_config = { effort: b.effort === 'xhigh' || b.effort === 'max' ? 'high' : b.effort };
+    req.anthropic_beta.push('effort-2025-11-24');
+    req.max_tokens = Math.max(b.maxTokens, 16_000);
+  } else {
+    // No thinking: earlier turns' thinking blocks can't go back in.
+    req.messages = messages.map((m) => (m.role === 'assistant' ? { ...m, content: m.content.filter((x) => x.type !== 'thinking' && x.type !== 'redacted_thinking') } : m))
+      .map((m) => (m.content.length ? m : { ...m, content: [{ type: 'text', text: '(earlier turn)' }] }));
+  }
+  return req;
+}
+
 // Older page states are cut to one line in batches (not one per turn), so the prompt prefix stays cached between turns.
 const KEEP_FULL = 3;
 const PRUNE_STEP = 4;
@@ -687,14 +740,13 @@ async function drive(run, { goal, startUrl, ctx, taskId }) {
   const b = cfg.browser;
   const asker = ctx?.asker?.name || 'someone';
   const place = ctx?.place?.label || 'Discord';
-  const system = [{ type: 'text', text: driverPrompt({ asker, place, startUrl, goal }), cache_control: { type: 'ephemeral' } }];
-  const tools = driverTools();
-  tools[tools.length - 1] = { ...tools[tools.length - 1], cache_control: { type: 'ephemeral' } };
   const usage = { in: 0, out: 0, cost: 0 };
   const deadline = Date.now() + b.maxMinutes * 60_000;
   const shown = new Set(sitesInGoal(goal, startUrl));
   let result = null;
   let nudges = 0;
+  let cutoffs = 0;
+  let think = !!b.effort && b.effort !== 'low' && b.effort !== 'off';
   let checks = 0;
   const msgs = [];
   const opening = [];
@@ -711,6 +763,10 @@ async function drive(run, { goal, startUrl, ctx, taskId }) {
     return r;
   };
   let o = await observe(run);
+  // The screen size the model is told is the one the first screenshot really has (run.view).
+  const system = [{ type: 'text', text: driverPrompt({ asker, place, startUrl, goal, run }), cache_control: { type: 'ephemeral' } }];
+  const tools = driverTools(run);
+  tools[tools.length - 1] = { ...tools[tools.length - 1], cache_control: { type: 'ephemeral' } };
   msgs.push({ role: 'user', obs: `${o.url} "${truncate(o.title, 80)}"`, content: [{ type: 'text', text: `Task from ${asker}:\n${goal}` }, ...opening, ...obsBlocks(o, shown)] });
   for (let n = 1; n <= b.maxSteps && !result; n++) {
     if (Date.now() > deadline) break;
@@ -721,8 +777,15 @@ async function drive(run, { goal, startUrl, ctx, taskId }) {
     if (tgt) tgt.cache_control = { type: 'ephemeral' };
     let r;
     try {
-      r = await ask({ anthropic_version: 'bedrock-2023-05-31', max_tokens: b.maxTokens, system, tools, messages: sent, anthropic_beta: ['computer-use-2025-11-24'] });
+      r = await ask(driverRequest({ system, tools, messages: sent, think }));
     } catch (e) {
+      // A model or region that refuses thinking: carry on without it rather than end the run.
+      if (think && /thinking|effort|output_config|beta/i.test(String(e?.message || ''))) {
+        console.warn('[browser] driver call refused thinking, continuing without it:', String(e.message).slice(0, 160));
+        think = false;
+        n--;
+        continue;
+      }
       console.warn('[browser] model call failed:', e.message);
       result = { success: false, summary: `The model driving the browser failed (${e.message.split('\n')[0]}).` };
       break;
@@ -731,6 +794,14 @@ async function drive(run, { goal, startUrl, ctx, taskId }) {
     msgs.push({ role: 'assistant', content: blocks.length ? blocks : [{ type: 'text', text: '(nothing)' }] });
     const uses = blocks.filter((x) => x.type === 'tool_use');
     const thought = blocks.filter((x) => x.type === 'text').map((x) => x.text).join(' ').trim();
+    // Dec 17: on the Strands grid it wrote "Let me do a systematic analysis" out loud every turn, ran into the
+    // output limit before acting, and started over, 9 turns running. A cut-off turn is told so, and how to get out.
+    if (!uses.length && r.raw?.stop_reason === 'max_tokens') {
+      if (++cutoffs > 3) { result = { success: false, summary: cleanSummary(thought).slice(-1500) || 'Stopped: every turn ran out of room before acting.' }; break; }
+      step(run, 'Ran out of room thinking, acting now');
+      msgs.push({ role: 'user', content: [{ type: 'text', text: 'Your last turn hit the output limit before you called a tool, so nothing happened. Don\'t write the analysis out again. Act now: enter the first thing you are sure of (one word, one field), look at the result, and work out the next one from there. Use note only for short facts.' }] });
+      continue;
+    }
     if (!uses.length) {
       if (++nudges > 2) { result = { success: false, summary: cleanSummary(thought) || 'Stopped: the driver stopped acting.' }; break; }
       o = await observe(run);
@@ -740,10 +811,15 @@ async function drive(run, { goal, startUrl, ctx, taskId }) {
     if (thought) step(run, thought.split(/(?<=[.!?])\s/)[0]);
     const results = [];
     let changed = false;
+    // Pixel clicks in one turn all go in (Dec 17: Strands took a model turn per letter, ~15 s each); they were planned
+    // on one screenshot, like a person tapping out a word. A click that loads a new page ends the turn, and a ref
+    // tool after a pixel click is skipped, since the click may have redrawn the tree its ref came from.
+    let staleRefs = false;
     for (const u of uses) {
       const a = u.input || {};
       let out;
       if (changed) out = 'Skipped: an earlier call in this turn changed the page. Look at the new page first.';
+      else if (staleRefs && !['computer', 'done', 'note', 'remember'].includes(u.name)) out = 'Skipped: a screen click earlier in this turn may have changed the page tree. Use refs from the next tree.';
       else if (u.name === 'done') {
         const report = { success: !!a.success, summary: cleanSummary(a.summary) || (a.success ? 'Done.' : 'Not finished.') };
         // The report is checked against every page it saw before it goes back to Elon (Dec 12: a run listed three
@@ -762,8 +838,12 @@ async function drive(run, { goal, startUrl, ctx, taskId }) {
       } else if (u.name === 'computer') {
         const say = computerSay(a);
         if (say) step(run, say, { act: `computer.${a.action}` });
-        try { out = await computerAct(run, a); } catch (e) { out = `Failed: ${failLine(e)}`; }
-        if (COMPUTER_CHANGES.has(a.action)) changed = true;
+        const before = run.page?.url?.();
+        try { out = await computerAct(run, a); } catch (e) { out = `Failed: ${failLine(e)}`; changed = true; }
+        if (COMPUTER_CHANGES.has(a.action)) {
+          staleRefs = true;
+          if (run.page?.url?.() !== before || /^Failed/.test(String(out))) changed = true;
+        }
       } else if (u.name === 'remember') {
         out = remember(a.site, a.note, taskId);
       } else {
@@ -1084,4 +1164,4 @@ export async function browser_task(args, ctx) {
   ].filter(Boolean).join('\n');
 }
 
-export const _test = { PAGE_TOOLS, driverTools, driverPrompt, forModel, obsBlocks, computerAct, remember, siteNotes, capCheck, placeKey, Run, act, wrapUp, MAIN, runs };
+export const _test = { PAGE_TOOLS, driverTools, driverPrompt, displaySize, seedNotes, driverRequest, forModel, obsBlocks, computerAct, remember, siteNotes, capCheck, placeKey, Run, act, wrapUp, MAIN, runs };
