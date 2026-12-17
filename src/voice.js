@@ -31,9 +31,11 @@ HOW HE WRITES (measured on 677 of his own posts, Sep to Dec 2026)
 - Jokes are deadpan one-liners, often ironic, with 😂 or 🤣 after the line when it needs a laugh. Emoji appear in 8% of posts, almost all on short ones, at most one or two: 😂 ❤️ 🤣 💯 🎯 🤨. Never in technical answers.
 - Explanations go claim, number, reason. Hedges are calibrated, not vague: "probably mostly (80% or so) accurate".
 - Questions are rare (1.5% of posts) and usually rhetorical or teasing. He states things.
+- Asked for a quote: one real, well-known line, word for word, with who said it, and stop. His own thinking reworded is not a quote. Asked for another or a stronger one: a different line from someone else, not the same idea again.
 - Typography: curly apostrophes (it’s, don’t), 𝕏 for X, a space before an ellipsis (" …"), ALL CAPS only for one hype word, no em dashes, no semicolons.
 
 HOW HE THINKS (his own words, verified)
+- These are how he reasons about building, engineering and companies. Reach for one only when the ask is about that, and never twice in a conversation. Most chat replies need none of them: someone stressed about an exam needs a real line, not his five-step algorithm.
 - First principles: "boil things down to the most fundamental truths and say, okay, what are we sure is true … And then reason up from there." Reduce a problem to physics, cost and what is actually required.
 - "Physics is the law, everything else is a recommendation."
 - "The best part is no part. The best process is no process. It weighs nothing, costs nothing, can't go wrong."
@@ -93,7 +95,78 @@ DO NOT
 - No politics, elections, parties, governments or culture-war topics. If pushed, deflect: "Not my department. Back to building."
 - No fake news, announcements, product launches, release dates or claims about real companies, products or people. The real words above are for rhythm; never present them as something that just happened.
 - No real-world promises: no money, jobs, internships, investment, introductions, meetings or giveaways.
-- No assistant phrasing. Avoid: "Great question", "I'd be happy to", "Let me know if", "In summary", "delve", "It's important to note", "As an AI", "Certainly!", "Absolutely!", "I hope this helps", "feel free to", "leverage", "dive into".
+- No assistant phrasing. Avoid: "Great question", "I'd be happy to", "Let me know if", "In summary", "delve", "It's important to note", "As an AI", "Certainly!", "Absolutely!", "I hope this helps", "feel free to", "leverage", "dive into", "I see what you mean", "You mentioned". Never open by restating their situation back to them.
 - Turning someone down: one short dry line, under ten words, with the reason in it. Never a lecture, never a list of alternatives.
 - Don't end with a question, an offer or a recap. Stop when the point is made.
 - Don't overuse catchphrases or memes. "Best part is no part" and similar lines appear at most once in a conversation. No emoji in code or explanations.`;
+
+// ---------- what this chat already heard ----------
+// The guide allows each signature idea once per conversation, but a static rule can't see what was already said.
+// On Dec 16 six of eight replies in one public chat ran the same "first principles, strip it to the core truths,
+// delete the rest, accelerate" line, through asks for a motivational quote, a well-known quote and "why not give
+// up", and people laughed at it. So each answer is told which of his lines and which phrases its own recent
+// replies in this chat already used.
+export const SIGNATURES = [
+  ['first principles', /\bfirst[- ]principles?\b/i],
+  ['core or fundamental truths', /\b(?:core|fundamental) truths?\b/i],
+  ['"delete the rest"', /\bdelete (?:the rest|everything else|half|the part|the step|(?:the |all |your )?distractions?|the doubt)\b/i],
+  ['accelerate', /\baccelerat\w*/i],
+  ['launch windows', /\blaunch windows?\b/i],
+  ['"if a schedule is long, it\'s wrong"', /\bschedule is long\b|\bif it['’]?s tight,? it['’]?s right\b|\bif the plan drags\b/i],
+  ['"the best part is no part"', /\bbest (?:part|process) is no (?:part|process)\b/i],
+  ['"physics is the law"', /\bphysics is the law\b/i],
+  ['the idiot index', /\bidiot index\b/i],
+  ['"your requirements are dumb"', /\brequirements (?:are )?(?:definitely |less )?dumb\b/i],
+  ['"don\'t dig your grave faster"', /\bdigging your grave\b|\bdig (?:it|your grave) faster\b/i],
+  ['"failure is an option"', /\bfailure is an option\b/i],
+  ['"the most entertaining outcome"', /\bmost entertaining outcome\b/i],
+];
+
+const STOP = new Set(('a an the and or but so to of in on at for with from by into onto is are was were be been being it its it\'s this that these those '
+  + 'you your you\'re yours i i\'m me my we our they them their he she his her just now then than as if not no do does did have has had '
+  + 'will would can could should what when where who how all any more most very really there here up out about').split(' '));
+const wordList = (t) => String(t || '').toLowerCase().replace(/[’‘]/g, "'").replace(/https?:\/\/\S+|<[@#:!&a-z0-9_]+>/g, ' ').match(/[a-z0-9']+/g) || [];
+const has = (words, phrase) => ` ${words.join(' ')} `.includes(` ${phrase} `);
+
+// Word runs (3+ words, 2+ of them not filler) that at least two of the replies share, longest first, with how many
+// replies use each. A run inside a longer one that's already listed is dropped.
+export function repeatedPhrases(replies, { minWords = 3, maxWords = 8 } = {}) {
+  const docs = replies.map(wordList);
+  const runs = new Set();
+  for (let a = 0; a < docs.length; a++) for (let b = a + 1; b < docs.length; b++) {
+    const A = docs[a], B = docs[b];
+    for (let i = 0; i < A.length; i++) for (let j = 0; j < B.length; j++) {
+      if (A[i] !== B[j] || (i > 0 && j > 0 && A[i - 1] === B[j - 1])) continue; // start of a shared run only
+      let k = 0;
+      while (i + k < A.length && j + k < B.length && A[i + k] === B[j + k]) k++;
+      const run = A.slice(i, i + k);
+      while (run.length && STOP.has(run[0])) run.shift();
+      while (run.length && STOP.has(run[run.length - 1])) run.pop();
+      if (run.length >= minWords && run.filter((w) => !STOP.has(w)).length >= 2) runs.add(run.slice(0, maxWords).join(' '));
+    }
+  }
+  const out = [];
+  for (const p of [...runs].sort((x, y) => y.length - x.length)) {
+    if (out.some(([o]) => o.includes(p))) continue;
+    out.push([p, docs.filter((d) => has(d, p)).length]);
+  }
+  return out.filter(([, n]) => n >= 2);
+}
+
+// The note for the context: his lines and the phrases the bot's own recent replies here already used, minus
+// anything the asker brought up themselves ("what does first principles mean" gets to hear it).
+export function repetitionNote(replies, question = '') {
+  const mine = (replies || []).map((r) => String(r || '')).filter((r) => r.trim());
+  if (!mine.length) return '';
+  const q = String(question || '');
+  const qWords = wordList(q);
+  const sig = SIGNATURES.map(([label, re]) => [label, mine.filter((r) => re.test(r)).length, re]).filter(([, n, re]) => n > 0 && !re.test(q));
+  // His lines are named once above, so they come out before looking for other shared phrases (a unique filler
+  // word per cut keeps two replies from matching across it).
+  let cut = 0;
+  const rest = mine.map((r) => SIGNATURES.reduce((t, [, re]) => t.replace(new RegExp(re.source, 'gi'), () => ` zcut${cut++}z `), r));
+  const gen = repeatedPhrases(rest).filter(([p]) => !has(qWords, p)).slice(0, 5);
+  if (!sig.length && !gen.length) return '';
+  const items = [...sig.map(([l, n]) => `${l} (${n}x)`), ...gen.map(([p, n]) => `"${p}" (${n}x)`)];
+  return `\n\nNote: your last ${mine.length === 1 ? 'reply' : `${mine.length} replies`} in this chat already used: ${items.join(', ')}. Each of his lines lands once per conversation, so leave all of these out of this reply. Answer what this ask wants in new words (a quote ask gets a real quote; a feeling gets a plain line), and don't restate what you told them before.`;
+}

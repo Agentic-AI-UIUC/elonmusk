@@ -23,6 +23,7 @@ import { semanticWindows, fmtWindow } from './tools.js';
 import { eventsBlock } from './events.js';
 import { checkLinks } from './links.js';
 import { gatherImages } from './images.js';
+import { repetitionNote } from './voice.js';
 
 const NO_MENTIONS = { parse: [], repliedUser: false };
 // Replies from before the Elon persona switch said "I'm the Agentic AI club bot"; keep them out of context.
@@ -57,7 +58,7 @@ function fmtLine(m, botId, width = 400) {
 
 // Context for the exact place the bot was mentioned: where it is (channel or thread, topic), the
 // thread opener, the reply chain, and the conversation itself (the whole thread for threads).
-export async function buildContext(message, client, place = null) {
+export async function buildContext(message, client, place = null, { question = message?.content || '' } = {}) {
   const botId = client.user.id;
   const ch = message.channel;
   place = place || await placeFor(ch).catch(() => null);
@@ -150,6 +151,15 @@ export async function buildContext(message, client, place = null) {
   if (rows.length) {
     parts.push(`\n${isThread ? `This thread so far (${rows.length} messages, oldest first)` : `Last ${rows.length} messages in #${ch.name} before the question (oldest first)`}:`);
     for (const r of rows) parts.push(fmtLine(r, botId, width));
+  }
+  // What this chat already heard from you lately: his lines and phrases your own replies keep reusing.
+  const since = (message.createdTimestamp || Date.now()) - Number(process.env.REPEAT_WINDOW_HOURS || 6) * 3600_000;
+  const mine = [...chain.map(fromMsg), ...rows].filter((r) => r.author_id === botId && r.created_at >= since)
+    .sort((a, b) => a.created_at - b.created_at).slice(-6).map((r) => r.content);
+  const again = repetitionNote(mine, question);
+  if (again) {
+    parts.push(again.trimStart());
+    console.log(`[repeat] ${place?.label || ch.name}: ${again.match(/already used: (.*?)\. Each/)?.[1] || ''}`);
   }
   return parts.join('\n');
 }
@@ -392,7 +402,7 @@ export async function handleQuestion({ client, source, message, interaction, que
     let images = [];
     let pics = null;
     if (!isInt) {
-      contextText = await buildContext(message, client, place);
+      contextText = await buildContext(message, client, place, { question: qText });
       // The pictures this ask is about: its own, the one it replies to, the asker's post from just before, an emoji.
       pics = await gatherImages(message, { question: qText, askerId: userId, botId: client.user.id, actionAsk: isAdminAsk(qText) }).catch((e) => { console.error('[images]', e.message); return null; });
       images = pics?.urls || [];

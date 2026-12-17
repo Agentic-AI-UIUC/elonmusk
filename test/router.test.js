@@ -113,3 +113,10 @@ test('outside news stays on the fast path in internal places', () => {
   const c = routeAsk('what did anthropic announce that our team should care about', { place: exec });
   assert.equal(c.slim, false, 'our own work keeps the full prompt');
 });
+
+test('"class" routes to code only in its code senses', () => {
+  const pub = { public: true };
+  assert.notEqual(routeAsk('about to fail this class. need a stronger one', { place: pub }).kind, 'code');
+  assert.notEqual(routeAsk('when is class tomorrow', { place: pub }).kind, 'code');
+  for (const t of ['write a class for a linked list', 'define a class for a bank account', 'what is a subclass', 'class method vs static method']) assert.equal(routeAsk(t, { place: pub }).kind, 'code', t);
+});
