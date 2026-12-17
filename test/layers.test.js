@@ -33,7 +33,7 @@ test('fact-check runs on server facts and claimed actions, not on banter', () =>
   assert.ok(!shouldVerify('Cringe is temporary. Orbit is forever. Ship the thing and stop worrying about it.', {}));
 });
 
-test('token estimate is in the right range', () => {
+test('token estimate is in the right range (Claude: about 3.5 characters a token)', () => {
   const n = estimateTokens({ messages: [{ role: 'system', content: 'x'.repeat(31000) }] });
-  assert.ok(n > 9000 && n < 11000);
+  assert.ok(n > 8000 && n < 10000);
 });

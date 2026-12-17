@@ -40,7 +40,7 @@ export const CLAIMS = [
   // "Base role perms added: Kick, Ban..." with only server_info called (Dec 9): a permission change it never made.
   ['admin', /\b(?:base |role(?:-level)? |channel |category )?(?:perms|permissions) (?:added|set|granted|updated|applied|removed|changed)\b|\b(?:added|granted|gave|set) (?:the )?(?:base |role(?:-level)? )?(?:perms|permissions)\b/im],
   ['admin', /\b(?:creating|deleting|renaming|assigning|setting (?:it |them |those |these )?up|updating|adding|removing|archiving|locking|moving|recoloring|applying|granting)\b[^.\n]{0,40}\b(?:now|right now|rn)\b|\bon it now\b|\bdoing (?:it|that|them) now\b/im],
-  ['note', /\blogged\b|\bbuffer updated\b|\bi(?:'ve| have)?\s+(?:saved|noted) (?:that|it)\b|^\s*noted\b/im],
+  ['note', /\blogged\b|\bbuffer updated\b|\bi(?:'ve| have)?\s+(?:saved|noted) (?:that|it)\b|^\s*noted\b(?=[^\n]{0,40}\b(?:remember|memory|saved|stored|for later|it'?s in)\b)/im],
   // "Notion updated." with no tool call at all (Dec 11, the TikTok thread): any Notion or task-card change counts.
   ['notion', NOTION_CLAIM],
   ['browser', BROWSER_CLAIM],
@@ -85,6 +85,9 @@ export const REAL_Q = /\?\s*$|^\W*(?:what|who|whom|whose|which|when|where|why|ho
 // The nudge when a reply claims something no tool did. An admin change that a tool refused (a missing permission,
 // nothing waiting for a yes) is reported as its tool said, with the reason, not retried as a post.
 export function claimCheck(kind, phrase, trace = []) {
+  return `${claimCheckBody(kind, phrase, trace)}\nAnswer with the final reply only, as it should appear in the chat: never explain this check, your reasoning or what counts as a claim.`;
+}
+function claimCheckBody(kind, phrase, trace) {
   if (kind === 'browser') {
     const ran = trace.filter((t) => t.name === 'browser_task').map((t) => `- ${t.result.split('\n')[0].slice(0, 300)}`);
     return `Check before sending: your reply says something was done on a website ("${phrase}"), but no browser_task in this answer finished it.${ran.length ? `\nWhat browser_task returned:\n${ran.join('\n')}\nReport that plainly (what got done, what didn't and why), and don't call it done.` : ' If the asker wants it done, call browser_task now with the whole task as the goal and report what it returns.'} If the phrase only describes something a person did, return the reply unchanged.`;
@@ -311,7 +314,7 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
       return finish(out);
     }
     if (last) return finish(cleanText(m.content)); // model ignored the no-tools turn
-    messages.push({ role: 'assistant', content: m.content ?? null, tool_calls: m.tool_calls });
+    messages.push({ role: 'assistant', content: m.content ?? null, tool_calls: m.tool_calls, _blocks: m._blocks, _model: m._model });
     // Lookups in one round run at the same time (search + recall + web used to queue up); anything that acts
     // still runs one by one, in order.
     const readOnly = calls.every((tc) => !ACTION_KIND[tc.function?.name] && tc.function?.name !== 'save_note');

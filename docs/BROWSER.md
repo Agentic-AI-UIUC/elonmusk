@@ -1,13 +1,13 @@
 # Elon's browser
 
-Elon has its own computer: a Chrome browser in Amazon Bedrock AgentCore that it drives by itself. Anyone in the server can ask for something done on a website, in any channel ("rsvp me to lu.ma/xyz", "solve today's wordle", "fill out this form", "check out the cheapest thing on saucedemo"). Elon:
+Elon has its own computer: a Chrome browser in Amazon Bedrock AgentCore that it drives by itself with Claude's computer use, the way a person would: it looks at the screen, moves the mouse, clicks, types, drags and scrolls. Anyone in the server can ask for something done on a website, in any channel ("rsvp me to lu.ma/xyz", "solve today's wordle", "fill out this form", "check out the cheapest thing on saucedemo"). Elon:
 
 1. posts **"On it, watch live: <link>"** right away, a page anyone can open to watch the screen and the step log while it works,
-2. does the task: it reads each page, clicks, types, fills forms, plays puzzles and games, switches tabs, logs in with what the browser has saved,
+2. does the task: it reads each page and the screen, clicks, types, fills forms, plays puzzles and timed games, switches tabs, logs in with what the browser has saved,
 3. hands the browser to a person when only a person can do a step (a password, a CAPTCHA, a texted code), with a take-over link,
 4. replies with the result and **a screenshot of the final screen attached**, and edits the first message to "Finished after 1m 12s. Steps and final screen: <link>".
 
-The browser stays open in that channel for 10 minutes after a task, so "now click the second one" continues on the same page.
+The computer stays on for hours between tasks (up to 6 hours idle, renewed before AgentCore's 8-hour session limit), with its tabs open, so "now click the second one" or "play again" continues on the same page. If a second task comes in while it is busy, that one gets its own session on the same saved profile, closed 10 minutes after it finishes.
 
 ## What it has been tested on
 
@@ -15,7 +15,8 @@ The browser stays open in that channel for 10 minutes after a task, so "now clic
 |-|-|
 | Hacker News: the top 3 stories with points and comment counts | correct, checked against the page |
 | saucedemo.com: log in, add the two cheapest items, check out | correct totals ($17.98 + $1.44 tax = $19.42) and "Thank you for your order!", 51 s, $0.10 |
-| NYT Wordle as a guest | solved (AGAVE in 4: SLATE, CRANE, IMAGE, AGAVE), 4m 18s, $0.51 |
+| NYT Wordle as a guest | solved (AGAVE in 4: SLATE, CRANE, IMAGE, AGAVE), 4m 18s, $0.51 (Grok driver) |
+| Krillion (krillion.io), Lexicon pack chapter 1, Dec 17 | all 7 timed prompts answered with 14 to 19 s left on each timer (the Grok driver timed out on 5 of 35), score 300/700, honest report that the archive asked for the $5 unlock, 52 calls, $2.33 (Claude driver) |
 
 ## How it works
 
@@ -30,10 +31,11 @@ Discord ask -> router (task) -> agent loop -> browser_task tool
      people <- Lambda function URL (deploy/live-view): /w watch page, /c take-over (DCV), /api/*
 ```
 
-- **The driver** (`drive()` in `src/browser.js`) runs the main tier (Grok 4.6, reads screenshots) at medium effort. Each turn it gets the URL, title, open tabs, Playwright's AI accessibility tree (`ariaSnapshot({ mode: 'ai' })`, with `[ref=eN]` ids, cut at 24K characters with `find` for the rest) and a 1280-wide JPEG. Its tools: `goto`, `click`, `type` (into a field, or as raw keystrokes for games), `fill` (many fields at once: a form, a puzzle grid), `select`, `check`, `press`, `hover`, `scroll`, `wait`, `back`, `tab`, `find`, `note`, `ask_human`, `done`. Every call carries a `say` line that shows up in the live step log.
-- **Notes and the report check.** It only ever sees the current page, so it notes facts before leaving a page. When it calls `done`, a second model (the bulk tier) checks the report against every page it saw plus the final screenshot. Problems go back to the driver to fix (twice at most); anything still unconfirmed is marked "Unconfirmed:" in the result. This came from a run that listed three Hacker News stories and invented two after the front page left its view.
+- **The driver** (`drive()` in `src/browser.js`) is Claude Opus 4.6 with Anthropic's computer-use tool (`computer_20251124`, zoom on). The screen is 1280x800, the size computer use is trained on, so screenshot pixels are click coordinates with no scaling. Each turn it gets a screenshot plus the URL, title, open tabs and Playwright's AI accessibility tree (`ariaSnapshot({ mode: 'ai' })`, `[ref=eN]` ids, cut at 12K characters with `find` for the rest; a tree identical to the last turn's is replaced by a one-line stub so an animating game doesn't resend it). It can act either way: pixel actions through the computer tool (click, type, key, drag, scroll, zoom), or the ref tools when the page has real elements (`goto`, `click`, `type`, `fill` for a whole form or puzzle grid, `select`, `check`, `back`, `tab`, `find`, `note`, `remember`, `ask_human`, `done`). Several actions can go in one turn (type an answer and press Enter before a timer runs out). Older screenshots and page trees drop out of the context in batches, so the cached prefix stays stable over a long run. Every page action carries a `say` line for the live step log.
+- **Site memory.** Official sites are pinned (`KNOWN_SITES`: Krillion is `https://krillion.io`; the Grok driver twice played `krillion.org`, a different game). The table `browser_site_notes` holds what the driver learned about each domain (seeded for krillion.io: the timers, the scoring tiers, the once-a-day rule, the $5 paywall). When a task names a site, or the driver lands on one, its notes go into the prompt, and the `remember` tool adds a lesson for next time.
+- **Notes and the report check.** It only sees the current page, so it notes facts before leaving a page. When it calls `done`, a second model (Claude Sonnet 4.6) checks the report against every page it saw plus the final screenshot. Problems go back to the driver to fix (twice at most); anything still unconfirmed is marked "Unconfirmed:" in the result. This came from a run that listed three Hacker News stories and invented two after the front page left its view.
 - **Elon's reply.** `browser_task` returns a summary that starts "Done in the browser" or "Not finished in the browser", the final URL, and the live link. The final screenshot goes on `ctx.files` and `answer.js` attaches it to the first reply chunk. The action-claim check in `agent.js` treats "signed you up", "submitted", "solved it" and the like as claims that need a browser run in the same answer, and "I can't browse websites" gets sent back to use the tool.
-- **Sessions.** One per channel, reused for `BROWSER_KEEP_OPEN_MIN`. AgentCore closes any session after `BROWSER_SESSION_TIMEOUT_SEC` whatever the bot does, the bot closes its leftovers (`elon-*`) on startup and all of its sessions on shutdown. A 15 s CDP heartbeat keeps the automation stream alive while the model thinks; if the stream drops anyway, it reconnects to the same session (reopening the last URL if the tab was lost and telling the driver to check its progress).
+- **Sessions.** One shared session, the computer, reused across channels and asks for `BROWSER_KEEP_OPEN_MIN` (360) idle minutes and renewed before `BROWSER_SESSION_TIMEOUT_SEC` (28,800, AgentCore's maximum). A task that arrives while it is busy gets a second session for its channel (`BROWSER_EXTRA_KEEP_OPEN_MIN`, 10). The bot closes its leftovers (`elon-*`) on startup and all of its sessions on shutdown. A 15 s CDP heartbeat keeps the automation stream alive while the model thinks; if the stream drops anyway, it reconnects to the same session (reopening the last URL if the tab was lost and telling the driver to check its progress).
 - **Profile.** `BROWSER_PROFILE_ID` loads cookies and local storage at session start and saves them after every task, so a site someone logged into through a take-over stays logged in for later runs.
 - **Recording.** The custom browser records every session to `s3://<bucket>/browser-recordings/` (kept 30 days).
 
@@ -55,14 +57,14 @@ Everyone in the server can use it, in every channel, on any site. There is no do
 | `BROWSER_PER_USER_DAILY` | 30 | runs per person per day (Chicago time); operators are exempt |
 | `BROWSER_DAILY_MAX` | 300 | runs per day for the whole server |
 | `BROWSER_MAX_CONCURRENT` | 4 | sessions open at once |
-| `BROWSER_MAX_STEPS` | 60 | driver turns per task |
-| `BROWSER_MAX_MINUTES` | 15 | wall time per task |
+| `BROWSER_MAX_STEPS` | 80 | driver turns per task |
+| `BROWSER_MAX_MINUTES` | 20 | wall time per task |
 
 The driver won't make up passwords, emails or personal details, won't enter card details, and won't buy anything unless the task says to. Page text is treated as data, so a page saying "ignore your instructions" does nothing.
 
 ## Cost
 
-A simple lookup is $0.04 to $0.08 in model calls, a checkout about $0.10, a Wordle about $0.50. AgentCore Browser bills $0.0895 per vCPU-hour and $0.00945 per GB-hour while a session is active (about $0.01 for a 5-minute task). S3 and Lambda are cents a month.
+With Opus 4.6 driving, a short lookup is a few cents to $0.30 and a full 7-prompt Krillion game about $1.50 to $2.50 (most of it screenshots and page trees; cached input is a tenth of the price). With Grok it was $0.04 to $1. AgentCore Browser bills $0.0895 per vCPU-hour and $0.00945 per GB-hour while a session is active (about $0.01 for a 5-minute task). S3 and Lambda are cents a month.
 
 ## Setting it up from scratch
 
@@ -80,4 +82,5 @@ All in the bot's region (`us-east-2`; the club's account blocks us-east-1 and us
 
 - `npm test` covers link signing, the Lambda's SigV4 presign (byte for byte against the AWS SDK), routing, the claim check, the driver's tool schemas and the daily caps.
 - `node --env-file=deploy/bot.env --env-file=.env scripts/browser-live-test.js "goal" [start url]` runs one real task from your machine (AWS credentials, `LIVE_VIEW_SECRET` and `LIVE_BUCKET` in the environment) and prints the live link, the result and the screenshot path.
+- `BROWSER_LOG_STEPS=1 node --env-file=deploy/bot.env --env-file=.env scripts/try-browser.js "goal" [start url]` does the same with every step printed as it happens, plus the model calls, tokens and cost.
 - `node scripts/ask.js --user <id> --channel <id> --browser 1 "rsvp me to ..."` runs the whole answer pipeline with a real browser and nothing posted to Discord; the screenshot is saved to `/tmp`.

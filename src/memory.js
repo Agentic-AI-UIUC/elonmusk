@@ -50,7 +50,7 @@ async function getExtractor() {
   return extractorP;
 }
 
-async function embed(texts) {
+export async function embed(texts) {
   const ex = await getExtractor();
   const out = await ex(texts, { pooling: 'cls', normalize: true });
   const flat = out.data; // Float32Array [n * DIM]

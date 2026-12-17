@@ -7,7 +7,7 @@ import { audienceLabel } from './place.js';
 // Full MTS context: the entire MTS history (channels + public threads) goes into the MTS-mode
 // system prompt, so the model has read every message instead of guessing from search snippets.
 // Each message gets a short ref (m123). The model cites refs; answer.js swaps them for jump links.
-// ~2.5K messages / 130K chars today, ~45K tokens. Grok 4.3 has a 1M window; we cap the archive at
+// ~2.5K messages / 130K chars today, ~45K tokens. Claude Opus 4.6 has a 1M window; we cap the archive at
 // MAX_CHARS and drop the oldest messages first if it ever grows past that.
 
 const MAX_CHARS = Number(process.env.MTS_ARCHIVE_MAX_CHARS || 600_000);

@@ -2,6 +2,33 @@
 const list = (v) => new Set((v || '').split(',').map((s) => s.trim()).filter(Boolean));
 const num = (v, d) => (v === undefined || v === '' ? d : Number(v));
 
+const regions = (v, d) => (v || d).split(',').map((x) => x.trim()).filter(Boolean);
+// The lanes that worked on Dec 17, 2026 (other regions answer "account is being verified" or have no us. profile).
+const US_REGIONS = 'us-east-2,us-east-1,us-west-2,us-west-1';
+const GLOBAL_REGIONS = 'us-east-2,us-east-1,us-west-2,us-west-1,eu-west-1,eu-central-1,ap-northeast-1,ap-southeast-1,ap-southeast-2';
+// "anthropic.claude-opus-4-6-v1" -> "Claude Opus 4.6", for "what model are you" and the logs.
+export function prettyModel(id) {
+  const m = String(id || '').match(/claude-(opus|sonnet|haiku)-(\d+)-(\d{1,2})(?!\d)/i) || String(id || '').match(/claude-(\d+)-(\d{1,2})-(opus|sonnet|haiku)/i);
+  if (!m) return id || '';
+  const [fam, maj, min] = /\d/.test(m[1]) ? [m[3], m[1], m[2]] : [m[1], m[2], m[3]];
+  return `Claude ${fam[0].toUpperCase()}${fam.slice(1).toLowerCase()} ${maj}.${min}`;
+}
+function model(prefix, d) {
+  const e = (k) => process.env[`${prefix}_${k}`];
+  return {
+    ...d,
+    model: e('MODEL') || d.model,
+    label: e('LABEL') || prettyModel(e('MODEL') || d.model) || d.label,
+    maxTokens: num(e('MAX_TOKENS'), d.maxTokens),
+    timeoutMs: num(e('TIMEOUT_MS'), d.timeoutMs),
+    contextTokens: num(e('CONTEXT_TOKENS'), d.contextTokens),
+    rpm: num(e('RPM'), d.rpm),
+    vision: e('VISION') !== 'false',
+    usRegions: regions(e('US_REGIONS') ?? process.env.LLM_US_REGIONS, US_REGIONS),
+    globalRegions: regions(e('GLOBAL_REGIONS') ?? process.env.LLM_GLOBAL_REGIONS, GLOBAL_REGIONS),
+  };
+}
+
 export const cfg = {
   discordToken: process.env.DISCORD_TOKEN,
   appId: process.env.DISCORD_APP_ID,
@@ -32,30 +59,21 @@ export const cfg = {
   operatorUserIds: list(process.env.OPERATOR_USER_IDS),
   operatorRoleIds: list(process.env.OPERATOR_ROLE_IDS),
 
-  // Layered models (router.js picks per ask, ROUTE_TIERS overrides). main, Grok 4.6: images and the first backup.
-  // bulk, Grok 4.3 with 1M context: the answers and commands, the memory layer that reads the whole server
-  // history, the fact-check, briefings, profiles, learning, summaries. fallback, Kimi K2 Thinking: last resort.
-  llm: {
-    baseURL: process.env.LLM_BASE_URL,
-    apiKey: process.env.LLM_API_KEY,
-    model: process.env.LLM_MODEL || 'xai.grok-4.6',
-    maxTokens: num(process.env.LLM_MAX_TOKENS, 12000),
-    timeoutMs: num(process.env.LLM_TIMEOUT_MS, 90000),
-    contextTokens: num(process.env.LLM_CONTEXT_TOKENS, 500_000),
-    vision: process.env.LLM_VISION !== 'false',
-    // Grok 4.3 on Bedrock accepts reasoning_effort. High everywhere that isn't throwaway banter (medium kept only for one-liners).
-    effortMts: process.env.LLM_REASONING_MTS || 'high',
-    effortPublic: process.env.LLM_REASONING_PUBLIC || 'high',
-  },
-  bulk: {
-    baseURL: process.env.BULK_BASE_URL || process.env.LLM_BASE_URL,
-    apiKey: process.env.BULK_API_KEY || process.env.LLM_API_KEY,
-    model: process.env.BULK_MODEL || 'xai.grok-4.3',
-    maxTokens: num(process.env.BULK_MAX_TOKENS, 12000),
-    timeoutMs: num(process.env.BULK_TIMEOUT_MS, 120000),
-    contextTokens: num(process.env.BULK_CONTEXT_TOKENS, 1_000_000),
-    vision: process.env.BULK_VISION !== 'false',
-  },
+  // Layered models, all Claude on Amazon Bedrock (llm-client.js). main, Claude Opus 4.6: every answer and command,
+  // images and the browser driver. bulk, Claude Sonnet 4.6: the memory layer that reads the whole server history,
+  // the fact-check, briefings, profiles, learning, summaries. fallback, Claude Haiku 4.5: last resort.
+  // Each model is called through lanes (source region x us./global. profile) because this account gets 5 requests
+  // a minute per model per region and profile type; LLM_US_REGIONS / LLM_GLOBAL_REGIONS list them.
+  llm: model('LLM', {
+    model: 'anthropic.claude-opus-4-6-v1', label: 'Claude Opus 4.6', maxTokens: 16000, timeoutMs: 120000, contextTokens: 1_000_000, rpm: 5,
+    // Effort per kind of ask is set by router.js; these are the defaults for callers without a route.
+    effortMts: process.env.LLM_REASONING_MTS || 'medium',
+    effortPublic: process.env.LLM_REASONING_PUBLIC || 'low',
+  }),
+  bulk: model('BULK', { model: 'anthropic.claude-sonnet-4-6', label: 'Claude Sonnet 4.6', maxTokens: 16000, timeoutMs: 150000, contextTokens: 1_000_000, rpm: 10 }),
+  fallback: model('FALLBACK', { model: 'anthropic.claude-haiku-4-5-20251001-v1:0', label: 'Claude Haiku 4.5', maxTokens: 8000, timeoutMs: 60000, contextTokens: 200_000, rpm: 10, effort: false, thinking: false }),
+  // Test hook: send Bedrock calls to this URL instead of AWS (test/fallback.test.js).
+  llmEndpoint: (process.env.LLM_ENDPOINT || '').trim(),
   // Memory layer: before (and while) the main model thinks, the bulk model reads every message this audience can
   // see and returns the evidence for the question. Verifier: the bulk model checks each substantive draft.
   recall: {
@@ -76,22 +94,13 @@ export const cfg = {
     tiers: process.env.ROUTE_TIERS || '',
     banterTimeoutMs: num(process.env.BANTER_TIMEOUT_MS, 25000),
   },
-  // USD per 1M tokens (Bedrock list prices, Standard tier, Dec 2026): input, cached input read, output.
-  // MODEL_PRICES overrides or adds models as JSON: {"xai.grok-4.6":[2.2,0.55,6.6]}.
+  // USD per 1M tokens (Bedrock list prices, global profiles, Dec 2026): input, cache read, output, cache write (5 min).
+  // Opus 4.6 and Sonnet 4.6 bill their whole 1M window at these rates. MODEL_PRICES overrides or adds models as JSON.
   prices: {
-    'xai.grok-4.6': [2.2, 0.55, 6.6],
-    'xai.grok-4.3': [1.25, 0.2, 2.5],
-    'moonshotai.kimi-k2-thinking': [0.6, 0.6, 2.5],
+    'anthropic.claude-opus-4-6-v1': [5, 0.5, 25, 6.25],
+    'anthropic.claude-sonnet-4-6': [3, 0.3, 15, 3.75],
+    'anthropic.claude-haiku-4-5-20251001-v1:0': [1, 0.1, 5, 1.25],
     ...(() => { try { return JSON.parse(process.env.MODEL_PRICES || '{}'); } catch { return {}; } })(),
-  },
-  fallback: {
-    baseURL: process.env.FALLBACK_BASE_URL,
-    apiKey: process.env.FALLBACK_API_KEY || process.env.LLM_API_KEY,
-    model: process.env.FALLBACK_MODEL || 'moonshotai.kimi-k2-thinking',
-    maxTokens: num(process.env.FALLBACK_MAX_TOKENS, 6000),
-    timeoutMs: num(process.env.FALLBACK_TIMEOUT_MS, 60000),
-    contextTokens: num(process.env.FALLBACK_CONTEXT_TOKENS, 250_000),
-    vision: process.env.FALLBACK_VISION === 'true',
   },
 
   dbPath: process.env.DB_PATH || './data/bot.db',
@@ -118,18 +127,22 @@ export const cfg = {
     region: process.env.BROWSER_REGION || process.env.AWS_REGION || 'us-east-2',
     browserId: (process.env.BROWSER_ID || '').trim(),
     profileId: (process.env.BROWSER_PROFILE_ID || '').trim(),
-    width: num(process.env.BROWSER_WIDTH, 1920),
-    height: num(process.env.BROWSER_HEIGHT, 1080),
-    // AgentCore closes a session by itself after this long, whatever happens to the bot.
-    sessionTimeoutSec: num(process.env.BROWSER_SESSION_TIMEOUT_SEC, 3600),
-    maxSteps: num(process.env.BROWSER_MAX_STEPS, 60),
-    maxMinutes: num(process.env.BROWSER_MAX_MINUTES, 15),
-    keepOpenMin: num(process.env.BROWSER_KEEP_OPEN_MIN, 10),
+    width: num(process.env.BROWSER_WIDTH, 1280),
+    height: num(process.env.BROWSER_HEIGHT, 800),
+    // AgentCore closes a session by itself after this long (8 h is its maximum); the shared computer renews before that.
+    sessionTimeoutSec: num(process.env.BROWSER_SESSION_TIMEOUT_SEC, 28800),
+    maxSteps: num(process.env.BROWSER_MAX_STEPS, 80),
+    maxMinutes: num(process.env.BROWSER_MAX_MINUTES, 20),
+    // The shared computer stays on this long without a task (tabs and the page a follow-up means stay put); a second
+    // session opened while it was busy closes after extraKeepOpenMin.
+    keepOpenMin: num(process.env.BROWSER_KEEP_OPEN_MIN, 360),
+    extraKeepOpenMin: num(process.env.BROWSER_EXTRA_KEEP_OPEN_MIN, 10),
+    maxTokens: num(process.env.BROWSER_MAX_TOKENS, 4096),
     handoffMin: num(process.env.BROWSER_HANDOFF_MIN, 8),
     maxConcurrent: num(process.env.BROWSER_MAX_CONCURRENT, 4),
     perUserDaily: num(process.env.BROWSER_PER_USER_DAILY, 30),
     dailyMax: num(process.env.BROWSER_DAILY_MAX, 300),
-    // The model that drives it: main (Grok 4.6, reads the screenshots) by default.
+    // The model that drives it: main (Claude Opus 4.6, with Anthropic's computer-use tool) by default.
     tier: process.env.BROWSER_TIER === 'bulk' ? 'bulk' : 'main',
     effort: process.env.BROWSER_EFFORT ?? 'medium',
     // Puzzles and dense pages can take the model a couple of minutes to think through.
@@ -150,7 +163,7 @@ export function checkConfig() {
   const missing = [];
   for (const [k, v] of Object.entries({
     DISCORD_TOKEN: cfg.discordToken, DISCORD_APP_ID: cfg.appId, GUILD_ID: cfg.guildId,
-    MTS_ROLE_ID: cfg.mtsRoleId, LLM_BASE_URL: cfg.llm.baseURL, LLM_API_KEY: cfg.llm.apiKey,
+    MTS_ROLE_ID: cfg.mtsRoleId, LLM_MODEL: cfg.llm.model,
   })) if (!v) missing.push(k);
   if (missing.length) throw new Error(`Missing env: ${missing.join(', ')}`);
 }

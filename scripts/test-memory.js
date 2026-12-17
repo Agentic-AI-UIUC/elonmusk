@@ -7,7 +7,7 @@ const dst = '/tmp/mem-test.db';
 for (const s of ['', '-wal', '-shm']) fs.rmSync(dst + s, { force: true });
 fs.copyFileSync(src, dst);
 Object.assign(process.env, { DB_PATH: dst, GUILD_ID: process.env.GUILD_ID || '100000000000000001', MTS_ROLE_ID: process.env.MTS_ROLE_ID || '100000000000000002',
-  DISCORD_TOKEN: 'x', DISCORD_APP_ID: 'x', LLM_BASE_URL: 'x', LLM_API_KEY: 'x' });
+  DISCORD_TOKEN: 'x', DISCORD_APP_ID: 'x', LLM_MODEL: process.env.LLM_MODEL || 'anthropic.claude-opus-4-6-v1' });
 const { syncMemory, semanticSearch, memoryStats } = await import('../src/memory.js');
 let peak = 0;
 const iv = setInterval(() => { peak = Math.max(peak, process.memoryUsage().rss); }, 200);

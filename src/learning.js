@@ -41,7 +41,7 @@ export function lessonsFor(place) {
   if (!place) return [];
   const rows = q("SELECT * FROM bot_lessons WHERE status = 'active' ORDER BY id").all();
   return rows.filter((l) => {
-    if (l.scope === 'everywhere') return true;
+    if (l.scope === 'everywhere') return !(place.public && l.kind === 'tone');
     if (place.public) return false;
     if (l.scope === 'mts') return place.kind === 'mts' || place.includesMts;
     return sourceAllowed(place, l.source_channel_id);
@@ -205,7 +205,7 @@ async function review(g) {
   const body = { messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }], max_tokens: 12000, reasoning_effort: 'high' };
   let r;
   try { r = await chatOnce({ ...MODELS.bulk, timeoutMs: 300_000 }, body); } catch (e) {
-    if (!MODELS.fallback.baseURL) throw e;
+    if (!MODELS.fallback.model) throw e;
     const { reasoning_effort: _x, ...rest } = body;
     r = await chatOnce({ ...MODELS.fallback, timeoutMs: 300_000 }, rest);
   }
@@ -218,7 +218,9 @@ async function review(g) {
   for (const a of out.add || []) {
     const text = truncate(String(a.text || '').trim(), 400);
     if (text.length < 12) continue;
-    const everywhere = a.portable === true && isPortable(text);
+    // Tone lessons stay in the place that asked for them: on Dec 10 one saved for every place doubled the length of
+    // #general banter (16 words on average before, 30 after).
+    const everywhere = a.portable === true && isPortable(text) && String(a.kind || '') !== 'tone';
     q('INSERT INTO bot_lessons (created_at, updated_at, scope, source_channel_id, text, why, evidence, kind, added_by) VALUES (?,?,?,?,?,?,?,?,?)')
       .run(now, now, everywhere ? 'everywhere' : scope, everywhere ? null : sourceId, text, truncate(String(a.why || ''), 500), ev(a.evidence), String(a.kind || 'other'), 'review');
     added++;

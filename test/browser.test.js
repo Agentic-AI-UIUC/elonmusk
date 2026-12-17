@@ -70,22 +70,37 @@ test('a website action with no browser run behind it is a claim; "I can\'t brows
     assert.ok(!NO_WEB_HANDS.test(t), t);
 });
 
-test('the driver\'s tools are well-formed and every action narrates itself', () => {
-  const names = _test.DRIVER_TOOLS.map((t) => t.function.name);
-  for (const n of ['goto', 'click', 'type', 'fill', 'select', 'check', 'press', 'hover', 'scroll', 'wait', 'back', 'tab', 'find', 'note', 'ask_human', 'done']) assert.ok(names.includes(n), n);
-  for (const t of _test.DRIVER_TOOLS) {
-    const p = t.function.parameters;
-    for (const r of p.required) assert.ok(r in p.properties, `${t.function.name}.${r}`);
-    if (t.function.name !== 'done') assert.ok(p.required.includes('say'), `${t.function.name} must narrate`);
+test('the driver\'s tools are well-formed: Claude computer use plus ref tools, and every page action narrates itself', () => {
+  const tools = _test.driverTools();
+  const computer = tools.find((t) => t.name === 'computer');
+  assert.equal(computer.type, 'computer_20251124');
+  assert.ok(computer.display_width_px > 0 && computer.display_height_px > 0);
+  const names = _test.PAGE_TOOLS.map((t) => t.name);
+  for (const n of ['goto', 'click', 'type', 'fill', 'select', 'check', 'back', 'tab', 'find', 'note', 'remember', 'ask_human', 'done']) assert.ok(names.includes(n), n);
+  for (const t of _test.PAGE_TOOLS) {
+    const p = t.input_schema;
+    for (const r of p.required) assert.ok(r in p.properties, `${t.name}.${r}`);
+    if (!['done', 'note', 'remember'].includes(t.name)) assert.ok('say' in p.properties, `${t.name} must narrate`);
   }
-  assert.ok(!_test.DRIVER_TOOLS.find((t) => t.function.name === 'type').function.parameters.required.includes('ref'), 'type works without a ref (keystrokes to the page)');
 });
 
-test('older page states shrink to one line so a long run stays small', () => {
-  const msgs = [{ role: 'system', content: 's' }, { role: 'user', obs: 'https://a "A"', content: 'big page A' }, { role: 'assistant', content: null }, { role: 'user', obs: 'https://b "B"', content: 'big page B' }];
-  _test.pruneObservations(msgs);
-  assert.equal(msgs[1].content, '[earlier page: https://a "A"]');
-  assert.equal(msgs[3].content, 'big page B');
+test('older screens drop their images and page trees so a long run stays small', () => {
+  const obs = (url, i) => ({ role: 'user', obs: url, content: [{ type: 'text', text: `big page ${i}`, obsText: true }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'x' } }] });
+  const msgs = [];
+  for (let i = 0; i < 9; i++) { msgs.push(obs(`https://a/${i}`, i)); msgs.push({ role: 'assistant', content: [{ type: 'text', text: 'ok' }] }); }
+  const out = _test.forModel(msgs);
+  assert.equal(out[0].content[0].text, '[earlier page: https://a/0]');
+  assert.ok(!out[0].content.some((b) => b.type === 'image'), 'old screenshots are gone');
+  const last = out[out.length - 2];
+  assert.equal(last.content[0].text, 'big page 8');
+  assert.ok(last.content.some((b) => b.type === 'image'), 'the newest screen keeps its screenshot');
+  assert.ok(out.every((m) => m.content.every((b) => !('obsText' in b))), 'internal markers never reach the model');
+});
+
+test('known sites are pinned and look-alike domains are called out', () => {
+  const p = _test.driverPrompt({ asker: 'Ada', place: '#general', goal: 'play today\'s krillion' });
+  assert.match(p, /krillion: https:\/\/krillion\.io/);
+  assert.match(p, /krillion\.org/);
 });
 
 test('browser_task refuses cleanly when unconfigured and simulates in a dry run', async () => {
@@ -186,7 +201,7 @@ test('a run that only found an earlier result is no success: the driver is told,
   const { reportHeader, NOT_NOW } = await import('../src/browser.js');
   const p = _test.driverPrompt({ asker: 'Ada', place: '#general' });
   assert.match(p, /from before this run .*is not success/);
-  assert.match(_test.DRIVER_TOOLS.find((t) => t.function.name === 'done').function.description, /from before this run is not success/);
+  assert.match(_test.PAGE_TOOLS.find((t) => t.name === 'done').description, /from before this run is not success/);
   const stale = 'The daily puzzle was already complete in this browser (one play per day), so I could not start a new run. Final screen is the completed results. Score: 410.';
   assert.match(reportHeader({ success: true, summary: stale }), /^Finished in the browser, but its report says part of the ask did not happen/);
   assert.equal(reportHeader({ success: true, summary: 'Submitted the form. Confirmation: "Thanks, Grace, you\'re registered."' }), 'Done in the browser');

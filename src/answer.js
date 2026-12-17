@@ -24,6 +24,8 @@ import { eventsBlock } from './events.js';
 import { checkLinks } from './links.js';
 import { gatherImages } from './images.js';
 import { repetitionNote } from './voice.js';
+import { voiceExamples, formatExamples } from './voice-corpus.js';
+import { embed } from './memory.js';
 
 const NO_MENTIONS = { parse: [], repliedUser: false };
 // Replies from before the Elon persona switch said "I'm the Agentic AI club bot"; keep them out of context.
@@ -277,6 +279,18 @@ export function layerTotals(ctx) {
 export const STRUCTURE_Q = /\b(restructur\w*|member ?roles?|membership|members?|fdes?|forward[- ]deployed|mts|vps?|vice president|board|exec|join(?:ing)?|apply|applica\w*|selection|recruit\w*|roles?|positions?|spots?|info night|deadlines?|president|structure|organi[sz]ation|public server|private server|client threads?|get into|get in|harder|selective|competitive|how many|acceptance|accept(?:ed|ing)?|interview\w*|power ?day)\b/i;
 
 // MTS members get the bigger daily allowance wherever they ask; everyone else gets the public one.
+// Real Elon posts for this message (close in meaning, plus a spread of short reactions). Uses the memory layer's
+// local embedding model; falls back to keyword overlap if that isn't loaded. Never blocks an answer for long.
+export async function realPostsFor(question, probe = '') {
+  try {
+    const posts = await Promise.race([
+      voiceExamples(question || probe, { n: 14, embedFn: embed }),
+      new Promise((res) => setTimeout(() => res(null), 2500)),
+    ]);
+    return posts?.length ? formatExamples(posts) : (await voiceExamples(question || probe, { n: 14 }).then(formatExamples).catch(() => ''));
+  } catch { return ''; }
+}
+
 export function capFor(member) { return isMts(member) ? cfg.perUserDailyLimit : cfg.publicPerUserDailyLimit; }
 
 // Members whose plain names may become pings: profiled regulars plus recent posters in this channel.
@@ -414,7 +428,8 @@ export async function handleQuestion({ client, source, message, interaction, que
     // Layer 1, the router: what kind of ask this is decides the path (effort, model, memory read, fact-check, prompt).
     route = planRoute({ qText: stripped || isInt ? qText : '', message: isInt ? null : message, place, member, channelId: channel.id, recent: contextText.slice(-1500), images: isInt ? 0 : images.length });
     if (route.slim || route.archive === false) archive = null;
-    const system = systemPrompt({ mode, place, channelMapText, reminders, browserRuns: runs.text, operator, operatorNames: operator ? operatorNames(guild) : null, asker: { id: userId, name: askerName }, channelName, facts, notes, briefing: route.slim ? null : briefing, archive, events, usedToday, cap: capFor(member), emojis: mode === 'public' ? serverEmojis(guild) : [], slim: route.slim, question: qText });
+    const realPosts = await realPostsFor(stripped ? qText : '', contextText.split('\n').slice(-4).join(' '));
+    const system = systemPrompt({ mode, place, channelMapText, reminders, browserRuns: runs.text, operator, operatorNames: operator ? operatorNames(guild) : null, asker: { id: userId, name: askerName }, channelName, facts, notes, briefing: route.slim ? null : briefing, archive, events, usedToday, cap: capFor(member), emojis: mode === 'public' ? serverEmojis(guild) : [], slim: route.slim, question: qText, realPosts });
 
     // An empty ping is about whatever the chat was just discussing: let the last few lines pick the notes.
     const probe = stripped ? qText : contextText.split('\n').slice(-6).join(' ');

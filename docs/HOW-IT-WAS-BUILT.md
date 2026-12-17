@@ -28,6 +28,7 @@ This page covers what happened in order, the steps that needed a person, the exa
 | Dec 10, 12:14 AM | Asked for the layered "AGI" version: newer Grok for commands, the 1M-token window for memory, a personality true to the real Elon |
 | 1:00 to 3:00 AM | Router, memory layer, fact-check, tier guard and a new voice guide, picked and tuned by a 64-question blind eval, then deployed |
 | 6:00 to 7:40 AM | Second pass: a 108-question eval, a link check, a faster fact-check and fixes to the agent loop and the voice, then deployed |
+| Dec 17, 11 AM to 2:30 PM | Moved from Grok to Claude (Opus 4.6 writes and drives the browser, Sonnet 4.6 reads history and fact-checks, Haiku 4.5 backs up), rebuilt the voice on about 2,600 of Elon's real posts, and rebuilt the browser as a persistent computer with Claude computer use, after an audit of every answer the bot had given |
 
 ## Steps a person had to do
 
@@ -392,3 +393,29 @@ History, research and leak probes scored lower. Over three judgings those catego
 The leak check flagged answers from both versions. Every flag was a paraphrase of a line from the public Dec 9 announcement that the bot had also written in a private thread, so the text matcher counted the line as private.
 
 Ops: a CloudWatch alarm now reboots the server after three failed instance status checks, and the feedback item about outside news going down the history path is closed, since the router change from the first night fixed it.
+
+### Claude, the voice and the computer (Dec 17)
+
+| When | Prompt |
+|-|-|
+| 11:25 AM | Switch to Opus 4.6 as the default model and take out the Grok models, they're not cutting it. Refine the agent until it sounds like Elon Musk; it will take extra prompting. Overhaul its use of the computer too: it's playing Krillion on a fake site (the real site is krillion.io) and it isn't smart enough to figure out where things are. It should have the best persistent browser so it can work effectively, and it should give the chat its model details when asked. Update the GitHub once it's done. The personality on Grok wasn't good, so it needs a real overhaul. |
+| 11:30 AM | Also look through the whole server for where it does badly on games, fails to do things and has a bad personality. That's a good source for what to improve. |
+
+The audit. A subagent read every answer in `usage_log` (270, Dec 8 to 16, all from Grok 4.3 or 4.6) against the messages around it, the browser runs, the admin log, the feedback table and the learned lessons, and pulled 89 real asks into an eval set. The public numbers:
+
+- A learned tone lesson asking for longer, fuller replies had been saved for every place, public included, and #general replies went from 16 words on average to 30, with 17 of 63 over 40 words. Tone lessons now stay in the place that asked for them and never reach public channels.
+- "first principles" appeared in 18 replies (6 of 8 on Dec 16), plus "delete the rest", "launch window", "payload" and "Cringe is temporary. Orbit is forever", most of them copied from the prompt's own example lines.
+- 2 of 7 Krillion runs played krillion.org, a different game, because the writer's goals offered "krillion.org or krillion.io"; 5 of 35 timed prompts ran out; two runs hit the step cap with nothing to show. In #general it claimed a second play it never made and said a fresh VM "bypasses daily caps".
+- 7 of 20 replies that opened with "Done" or similar had no tool call behind them (all before the Dec 11 fixes).
+- The router sent 6 of 7 browser asks down the banter or web path.
+
+What changed:
+
+- Models (`src/llm-client.js`): Claude on Bedrock's native API with prompt caching, adaptive thinking by route, images, and computer use, behind the same OpenAI-shaped interface the rest of the code already used. Calls spread over 13 region and profile lanes because the account's Opus quota is 5 requests a minute per lane.
+- Voice: `scripts/build-voice.js` pulled his posts from Polymarket's XTracker (16,375 from Oct 31, 2025 to Dec 17, 2026), had Haiku tag each one (his words or a repost, political or not, club-safe or not, topic, kind), then checked every candidate's author with X's public embed endpoint: 633 of 3,223 were someone else's. Each answer now sees about a dozen of the remaining 2,590, the closest in meaning plus a spread of short reactions, instead of invented example lines. The prompt was rewritten around length (reactions 1 to 12 words), his real registers, a ban on catchphrase rotation and assistant phrasing, laughing off roasts instead of defending, and an emoji budget drawn per reply at his real rate.
+- Model details: a HOW YOU WORK block built from the live config answers "what model are you" (Claude Opus 4.6, Anthropic, on AWS) and "how do you work", and the fact-check treats it as the truth about the bot, so it stops "correcting" answers back to Grok.
+- The computer (`src/browser.js`): Opus with Anthropic's computer-use tool at 1280x800, the ref-based page tools kept alongside; one shared session that stays on for hours instead of a new one per channel; official sites pinned (Krillion is https://krillion.io) and a per-site notes table the driver reads and adds to; batched pruning of old screenshots so the cache holds on long runs.
+- Router: "play krillion", "krillion again" and the like go to the browser path.
+
+Results. On the eval's banter asks the median reply went from 12.5 seconds and a sentence or two to 1.9 seconds and 4 words ("Fair", "Bold take", "Scheduling conflict with Mars"), 4 of 43 voice replies carried an emoji, and the model questions came back as "Claude Opus 4.6. Anthropic, on AWS." and "Silicon, but very much Elon". In a live run on the server through the whole pipeline, "play krillion, the free lexicon pack chapter 2" went straight to krillion.io, answered all 7 prompts inside the timer and scored 250/700 (better than 97% of first runs on that chapter) in 4 minutes 21 seconds, for $1.88 of model calls.
+

@@ -5,14 +5,14 @@ import { chat, layerUse } from './llm-client.js';
 import { jumpLink, truncate } from './util.js';
 import { audienceLabel } from './place.js';
 
-// Memory layer. The bulk model (Grok 4.3, 1M-token window) reads every message the place's whole audience can
+// Memory layer. The bulk model (Claude Sonnet 4.6, 1M-token window) reads every message the place's whole audience can
 // read (all public channels for #general; public + the internal channels everyone in an internal place can read;
 // a private thread adds itself) and returns the evidence for one question: the relevant messages quoted with
 // links, newest decision first, and what the history doesn't say. The main model gets that brief instead of
 // guessing from search snippets. The whole public server was ~480K tokens on Dec 10, 2026.
 //
 // The corpus is one chronological stream with stable refs (r1, r2, ...), so new messages only append: the
-// prompt prefix stays byte-identical and Bedrock's cache (x-grok-conv-id) covers everything but the tail.
+// prompt prefix stays byte-identical and Claude's prompt cache covers everything but the tail.
 // The bot's own messages are left out: its earlier replies are not a source (it once repeated a role color it
 // had only promised).
 

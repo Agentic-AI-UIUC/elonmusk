@@ -34,8 +34,6 @@ The bot serves one server. It ignores every guild except `GUILD_ID`.
 | Variable | Required | Purpose |
 |-|-|-|
 | `DISCORD_TOKEN` | yes | bot token |
-| `LLM_API_KEY` | yes | API key for `LLM_BASE_URL` |
-| `FALLBACK_API_KEY` | no | key for the fallback endpoint; defaults to `LLM_API_KEY` |
 | `GITHUB_TOKEN` | no | enables `github_search` code search; public repo reads work without it |
 | `NOTION_TOKEN` | no | a Notion web session (`token_v2`) for Notion edits (`notion_find`, `notion_edit`). Without it the bot still reads public Notion docs. On the server it comes from SSM `/elon-musk-bot/NOTION_TOKEN` |
 
@@ -101,43 +99,41 @@ The bot answers only in public and internal places. A channel in neither list ge
 
 ### Models
 
-Any OpenAI-compatible chat-completions endpoint with tool calling works. Production uses Amazon Bedrock's OpenAI-compatible ("mantle") endpoints with three tiers: `bulk` (Grok 4.3 in us-east-2, 1M-token window) writes the answers, runs the commands, the memory layer and the fact-check; `main` (Grok 4.6 in us-west-2) reads images and is bulk's first backup; and `fallback` (Kimi K2 Thinking) is the last resort. [ARCHITECTURE.md](ARCHITECTURE.md#the-layers) explains the split.
+The models are Anthropic's Claude on Amazon Bedrock, called through Bedrock's native `InvokeModel` API with the AWS SDK, so the credentials are the usual AWS ones (the instance role on the server, your AWS profile locally); there is no API key. Three tiers: `main` (Claude Opus 4.6) writes every answer, runs every command and drives the browser; `bulk` (Claude Sonnet 4.6) runs the memory layer, the fact-check and the background jobs; `fallback` (Claude Haiku 4.5) is the last resort. [ARCHITECTURE.md](ARCHITECTURE.md#the-layers) explains the split.
+
+Each model is called through lanes, one per source region and profile type (`us.` or `global.` cross-region inference profile), because Bedrock's per-minute quotas are per model, per region and per profile type. The client spreads calls over the lanes and skips a throttled one for 30 seconds.
 
 | Variable | Default | Purpose |
 |-|-|-|
-| `LLM_BASE_URL` | (required) | main endpoint, e.g. `https://bedrock-mantle.us-west-2.api.aws/openai/v1` |
-| `LLM_MODEL` | `xai.grok-4.6` | main model |
-| `LLM_MAX_TOKENS` | `12000` | max output tokens. Reasoning models spend part of this thinking, so keep it at 4000 or more or replies come back empty. |
-| `LLM_TIMEOUT_MS` | `90000` | per-call timeout before the next model in the chain |
-| `LLM_CONTEXT_TOKENS` | `500000` | main model's window; bigger prompts skip it |
+| `LLM_MODEL` | `anthropic.claude-opus-4-6-v1` | main model (Bedrock model id, without the `us.`/`global.` prefix) |
+| `LLM_MAX_TOKENS` | `16000` | max output tokens, thinking included |
+| `LLM_TIMEOUT_MS` | `120000` | per-call timeout before the next model in the chain |
+| `LLM_CONTEXT_TOKENS` | `1000000` | main model's window; bigger prompts skip it |
+| `LLM_RPM` | `5` | requests a minute per lane (the account's applied quota) |
 | `LLM_VISION` | `true` | send image attachments to the main model |
-| `LLM_REASONING_MTS`, `LLM_REASONING_PUBLIC` | `high` | `reasoning_effort` when no route sets one |
-| `BULK_BASE_URL` | `LLM_BASE_URL` | bulk endpoint, e.g. `https://bedrock-mantle.us-east-2.api.aws/openai/v1` |
-| `BULK_API_KEY` | `LLM_API_KEY` | |
-| `BULK_MODEL` | `xai.grok-4.3` | bulk model (answers, commands, memory layer, fact-check, background jobs) |
-| `BULK_MAX_TOKENS` | `12000` | |
-| `BULK_TIMEOUT_MS` | `120000` | |
-| `BULK_CONTEXT_TOKENS` | `1000000` | bulk model's window |
-| `BULK_VISION` | `true` | |
-| `FALLBACK_BASE_URL` | | fallback endpoint (e.g. `https://bedrock-mantle.us-east-2.api.aws/v1`) |
-| `FALLBACK_MODEL` | `moonshotai.kimi-k2-thinking` | fallback model |
-| `FALLBACK_MAX_TOKENS` | `6000` | |
-| `FALLBACK_TIMEOUT_MS` | `60000` | |
-| `FALLBACK_CONTEXT_TOKENS` | `250000` | fallback window; bigger prompts skip it |
-| `FALLBACK_VISION` | `false` | images are stripped for the fallback unless this is `true` |
-| `ROUTE_TIERS` | | moves kinds of asks to the other model, e.g. `admin:main,code:main`. Kinds: banter, lookup, recall, research, admin, task, web, code, image, general. Default: `image` on main, everything else on bulk |
+| `LLM_REASONING_MTS`, `LLM_REASONING_PUBLIC` | `medium`, `low` | effort when no route sets one. `low` answers straight away; `medium` and `high` turn on adaptive thinking |
+| `LLM_US_REGIONS` | `us-east-2,us-east-1,us-west-2,us-west-1` | regions whose `us.` profile is a lane |
+| `LLM_GLOBAL_REGIONS` | those four plus `eu-west-1,eu-central-1,ap-northeast-1,ap-southeast-1,ap-southeast-2` | regions whose `global.` profile is a lane |
+| `BULK_MODEL` | `anthropic.claude-sonnet-4-6` | bulk model |
+| `BULK_MAX_TOKENS`, `BULK_TIMEOUT_MS`, `BULK_CONTEXT_TOKENS`, `BULK_RPM` | `16000`, `150000`, `1000000`, `10` | |
+| `FALLBACK_MODEL` | `anthropic.claude-haiku-4-5-20251001-v1:0` | fallback model (no effort setting or thinking) |
+| `FALLBACK_MAX_TOKENS`, `FALLBACK_TIMEOUT_MS`, `FALLBACK_CONTEXT_TOKENS` | `8000`, `60000`, `200000` | |
+| `BULK_US_REGIONS`, `BULK_GLOBAL_REGIONS` (and `FALLBACK_...`) | the `LLM_` lists | per-tier lane lists |
+| `LLM_LABEL`, `BULK_LABEL`, `FALLBACK_LABEL` | from the model id | the name the bot gives when asked what it runs on |
+| `ROUTE_TIERS` | | moves kinds of asks to Sonnet, e.g. `banter:bulk`. Kinds: banter, lookup, recall, research, admin, task, web, code, image, general. Default: everything on main |
 | `BANTER_TIMEOUT_MS` | `25000` | a banter call slower than this goes to the next model |
 | `RECALL_ENABLED` | `true` | the memory layer (`deep_recall`: one full-history read when search isn't enough) |
 | `RECALL_MAX_CHARS` | `2600000` | cap on the corpus a read sends; the oldest messages drop first |
-| `RECALL_EFFORT` | `low` | `reasoning_effort` for the read |
+| `RECALL_EFFORT` | `low` | effort for the read |
 | `RECALL_TIMEOUT_MS` | `75000` | |
 | `RECALL_DAILY_MAX` | `400` | full-history reads per day across everyone |
 | `VERIFY_ENABLED` | `true` | the fact-check pass (team channels, plus any reply that claims an action) |
 | `VERIFY_EFFORT` | `low` | |
 | `VERIFY_TIMEOUT_MS` | `15000` | a check that takes longer is skipped and the reply goes out |
-| `MODEL_PRICES` | | JSON of USD per 1M tokens `[input, cached input, output]` per model, for the cost columns in `usage_log`, e.g. `{"xai.grok-4.6":[2.2,0.55,6.6]}` |
+| `MODEL_PRICES` | | JSON of USD per 1M tokens `[input, cache read, output, cache write]` per model id, for the cost columns in `usage_log` |
+| `LLM_ENDPOINT` | | test hook: send every Bedrock call to this URL (the tests' fake Bedrock) |
 
-On Bedrock, Grok only works under `/openai/v1` and Kimi only under `/v1`. Prompt caching needs the `x-grok-conv-id` header, which the client sends; `prompt_cache_key` has no effect there. The key is a Bedrock API key (a service-specific credential for an IAM user with Bedrock access).
+IAM: the instance role needs `bedrock:InvokeModel` on `arn:aws:bedrock:*:<account>:inference-profile/us.anthropic.claude-*` and `.../global.anthropic.claude-*`, and on `arn:aws:bedrock:*::foundation-model/anthropic.claude-*` (a cross-region profile routes to the foundation model in other regions).
 
 ### Limits
 

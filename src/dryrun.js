@@ -11,7 +11,7 @@ import { remindersHere } from './actions.js';
 import { browserRunsHere } from './browser.js';
 import { isOperator, operatorNames } from './admin.js';
 import { linkMentions } from './roster.js';
-import { capFor, pingableIds, serverEmojis, buildContext, contextNotes, imagesNote, isAdminAsk, pingGuard, primeLayers, planRoute, layerTotals, linkCheck } from './answer.js';
+import { realPostsFor, capFor, pingableIds, serverEmojis, buildContext, contextNotes, imagesNote, isAdminAsk, pingGuard, primeLayers, planRoute, layerTotals, linkCheck } from './answer.js';
 import { gatherImages } from './images.js';
 import { semanticWindows, fmtWindow } from './tools.js';
 import { eventsBlock } from './events.js';
@@ -51,7 +51,8 @@ export async function dryAnswer({ client, guild, userId, channelId, question, op
   const route = planRoute({ qText: question, place, member, channelId, recent: (preCtx + placeCtx).slice(-1500), dry: true, images: images.length });
   const archive = mode === 'mts' && !route.slim && route.archive !== false ? archiveFor(guild, client.user.id, place) : null;
   if (archive) log(`[archive] ${archive.count} msgs, ${archive.chars} chars`);
-  const system = systemPrompt({ mode, place, channelMapText, reminders, browserRuns: runs.text, operator, operatorNames: operator ? operatorNames(guild) : null, asker, channelName: channel?.isThread?.() ? `${channel.parent?.name ?? 'channel'} > ${channel.name}` : channel?.name, facts, notes, briefing: route.slim ? null : briefing, archive, events, usedToday: opt.used !== undefined ? Number(opt.used) : undefined, cap: member ? capFor(member) : undefined, emojis: mode === 'public' ? serverEmojis(guild) : [], slim: route.slim, question });
+  const realPosts = await realPostsFor(question);
+  const system = systemPrompt({ mode, place, channelMapText, reminders, browserRuns: runs.text, operator, operatorNames: operator ? operatorNames(guild) : null, asker, channelName: channel?.isThread?.() ? `${channel.parent?.name ?? 'channel'} > ${channel.name}` : channel?.name, facts, notes, briefing: route.slim ? null : briefing, archive, events, usedToday: opt.used !== undefined ? Number(opt.used) : undefined, cap: member ? capFor(member) : undefined, emojis: mode === 'public' ? serverEmojis(guild) : [], slim: route.slim, question, realPosts });
   log(`[route] ${route.kind} (${route.why}) effort=${route.effort} tier=${route.tier} recall=${route.recall} verify=${route.verify} slim=${route.slim}; prompt ${system.length} chars`);
   const ctx = {
     client, guild, member, asker, channelId, isDM: false, isAdmin: isAdmin(member), isOperator: isOperator(member), answerId: `dry-${Date.now()}`, mode, place, vis, question, adminAsk: isAdminAsk(question), dryRun: true,

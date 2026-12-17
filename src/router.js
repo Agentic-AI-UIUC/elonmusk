@@ -17,17 +17,19 @@ import { cfg } from './config.js';
 //   general    everything else                                  the standard path
 // In MTS and exec places every knowledge answer also gets the fact-check; commands check only what they claim.
 //
-// tier picks the model for the main loop: 'main' (the command model) or 'bulk' (the 1M-context model). The
-// defaults come from the Dec 10 eval; ROUTE_TIERS in the environment overrides them ("banter:bulk,code:main").
+// tier picks the model for the main loop: 'main' (Claude Opus 4.6) or 'bulk' (Claude Sonnet 4.6). Every kind runs on
+// Opus by default; ROUTE_TIERS in the environment overrides that ("banter:bulk").
 
 const KINDS = ['banter', 'lookup', 'recall', 'research', 'admin', 'task', 'web', 'code', 'image', 'general'];
 
 // recall: 'pre' starts the full-history read the moment the ask arrives (it runs while the main model thinks),
 // 'tool' leaves it to the main model (deep_recall starts a read when called), false means banter-only.
+// effort: low = Opus answers straight away (no extended thinking: banter must feel instant); medium and high turn on
+// adaptive thinking, where Opus decides how long to think.
 const BASE = {
-  banter: { effort: 'high', recall: false, verify: false, slim: true, rounds: 3 },
-  lookup: { effort: 'high', recall: 'tool', verify: false, slim: false, rounds: 5 },
-  recall: { effort: 'high', recall: 'tool', verify: false, slim: false, rounds: 6 },
+  banter: { effort: 'low', recall: false, verify: false, slim: true, rounds: 3 },
+  lookup: { effort: 'low', recall: 'tool', verify: false, slim: false, rounds: 5 },
+  recall: { effort: 'medium', recall: 'tool', verify: false, slim: false, rounds: 6 },
   research: { effort: 'high', recall: 'tool', verify: false, slim: false, rounds: 9 },
   // Commands skip the internal archive (live state comes from tools) and check only what they claim to have done.
   admin: { effort: 'medium', recall: 'tool', verify: false, slim: false, archive: false, rounds: 8 },
@@ -35,16 +37,14 @@ const BASE = {
   task: { effort: 'medium', recall: 'tool', verify: false, slim: false, archive: false, rounds: 10 },
   web: { effort: 'medium', recall: 'tool', verify: false, slim: true, rounds: 7 },
   code: { effort: 'high', recall: 'tool', verify: false, slim: true, rounds: 4 },
-  image: { effort: 'medium', recall: 'tool', verify: false, slim: true, rounds: 4 },
-  general: { effort: 'high', recall: 'tool', verify: false, slim: false, rounds: 6 },
+  image: { effort: 'low', recall: 'tool', verify: false, slim: true, rounds: 4 },
+  general: { effort: 'medium', recall: 'tool', verify: false, slim: false, rounds: 6 },
 };
 
-// Dec 10 eval (64 asks, blind-judged): Grok 4.6 at high effort took 5-26 s per call and cost 3-5x more than 4.3 on
-// knowledge questions without better answers; at low effort its banter was faster (2-4 s) but wordier and judged
-// less like him; on the commands (admin, reminders, posts) 4.3 scored 6.8/8 to 4.6's 6.6 at a 11.5 s median to
-// 20.2 s. So 4.3, whose 1M window also holds the history, writes every answer, and 4.6 reads images (its vision
-// was tested on Bedrock) and is the first backup for everything else.
-export const DEFAULT_TIERS = { banter: 'bulk', lookup: 'bulk', recall: 'bulk', research: 'bulk', admin: 'bulk', task: 'bulk', web: 'bulk', code: 'bulk', image: 'main', general: 'bulk' };
+// Dec 17: Grok is gone. Claude Opus 4.6 (main) writes every answer and runs every command; Claude Sonnet 4.6 (bulk)
+// reads the whole history for the memory layer and runs the fact-check. ROUTE_TIERS can still move a kind of ask to
+// Sonnet ("banter:bulk") if Opus's rate limit gets tight.
+export const DEFAULT_TIERS = { banter: 'main', lookup: 'main', recall: 'main', research: 'main', admin: 'main', task: 'main', web: 'main', code: 'main', image: 'main', general: 'main' };
 
 export function tierFor(kind, env = process.env.ROUTE_TIERS) {
   const over = Object.fromEntries(String(env || '').split(',').map((p) => p.split(':').map((s) => s.trim())).filter(([k, v]) => KINDS.includes(k) && (v === 'main' || v === 'bulk')));
@@ -83,7 +83,9 @@ export function isBrowserAsk(text) {
   const t = String(text || '');
   if (/\b(?:use|open|fire up|on|with|in) (?:your|ur|the|a) (?:own )?(?:browser|computer|pc|laptop|chrome)\b|\bbrowser ?(?:task|agent|use)\b|\bcomputer use\b/i.test(t)) return true;
   if (/\b(?:sign (?:me|us|him|her|them|everyone) up|register (?:me|us|him|her|them)|rsvp|fill (?:out|in) (?:the|this|that|my|our|a|an)\b|submit (?:the|this|that|my|our) (?:form|application|registration)|check ?out (?:the|my) cart|add (?:it |this |that )?to (?:the |my )?cart|book (?:a|the|me|us) (?:room|table|slot|ticket|flight|spot)|log ?in(?:to)? (?:to )?(?:the |my |our )?\S+ and)\b/i.test(t)) return true;
-  if (/\b(?:play|solve|beat|finish) (?:today'?s |the |a |this )?(?:wordle|sudoku|connections|crossword|puzzle|game|captcha|level|chess (?:puzzle|game))\b/i.test(t)) return true;
+  if (/\b(?:play|solve|beat|finish|do) (?:today'?s |todays |the |a |this |another |one more |more )?(?:daily |new )?(?:krillion|wordle|sudoku|connections|crossword|puzzle|game|captcha|level|chess (?:puzzle|game)|dive)\b/i.test(t)) return true;
+  // "play krillion", "krillion again", "another dive": Krillion asks are always browser work.
+  if (/\bkrillion\b/i.test(t) && /\b(?:play|again|dive|go|run|try|start|score|today|daily|pack|lexicon)\b/i.test(t) && !/\b(?:what|how) (?:is|does|did)\b/i.test(t)) return true;
   if (/\b(?:screenshot|screen ?shot|screen ?cap)\b/i.test(t) && SITEISH.test(t)) return true;
   // "go to X and click Y": a site plus an interaction verb.
   return SITEISH.test(t) && /\b(?:go to|navigate to|head to|open|visit)\b[^.\n]{0,80}\b(?:and|then)\b[^.\n]{0,80}\b(?:click|press|type|enter|fill|select|choose|pick|submit|sign|log ?in|register|rsvp|book|order|buy|play|solve|download|upload|apply|vote|search for)\b|\b(?:click|press) (?:on )?(?:the|that|this)\b/i.test(t);

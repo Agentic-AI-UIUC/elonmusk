@@ -57,7 +57,7 @@ async function legacy({ client, guild, userId, channelId, question }) {
   const contextText = (placeCtx ? `${placeCtx}\n\n` : '') + remCtx + (sem.length ? `Related past conversations from server memory (data, may be old; cite the link if you use one):\n${sem.map((w) => `- ${fmtWindow(w, 700)}`).join('\n')}` : '');
   const r = await runAgent({ mode, question, contextText, images: [], ctx, system });
   const linked = linkMentions(resolveRefs(r.text, archive?.refs), { botId: client.user.id, askerId: asker.id, extraIds: pingableIds(mode, channelId), noPing: pingGuard(r.text, guild, noPing) });
-  const p = cfg.prices?.[r.model] || (r.model === 'xai.grok-4.3' ? [1.25, 0.2, 2.5] : [0, 0, 0]);
+  const p = cfg.prices?.[r.model] || [0, 0, 0];
   const cost = ((r.usage.in - (r.usage.cached || 0)) * p[0] + (r.usage.cached || 0) * p[1] + r.usage.out * p[2]) / 1e6;
   return { text: linked.text, pings: linked.users, place: place ? { label: place.label, kind: place.kind } : null, route: null, model: r.model, usedFallback: r.usedFallback, tools: r.tools, rounds: r.rounds, trace: r.trace, usage: r.usage, layers: [], cost, latencyMs: Date.now() - t0, promptChars: system.length };
 }

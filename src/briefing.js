@@ -44,7 +44,7 @@ async function longComplete({ system, user, maxTokens }) {
     r = await attempt(MODELS.bulk);
     if (!(r.message.content || '').trim()) throw new Error('empty content');
   } catch (e) {
-    if (!MODELS.fallback.baseURL) throw e;
+    if (!MODELS.fallback.model) throw e;
     console.warn(`[briefing] primary failed (${e.message}); using fallback`);
     r = await attempt(MODELS.fallback);
   }

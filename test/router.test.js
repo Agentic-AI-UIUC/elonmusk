@@ -73,12 +73,15 @@ test('commands skip the archive and check only their claims', () => {
   assert.notEqual(routeAsk('what did we land on for the spring logo?', { place: { public: false } }).archive, false);
 });
 
-test('the 1M-context model writes, the newer one reads images', () => {
-  // The eval put 4.3 ahead everywhere it was tried; 4.6 reads images and backs up the rest.
-  assert.equal(tierFor('image', ''), 'main');
-  for (const k of ['admin', 'task', 'banter', 'lookup', 'recall', 'research', 'general', 'web', 'code']) assert.equal(tierFor(k, ''), 'bulk', k);
-  assert.equal(tierFor('admin', 'admin:main'), 'main', 'ROUTE_TIERS moves commands back to the newer model');
+test('Opus answers every kind of ask by default; ROUTE_TIERS can move one to Sonnet', () => {
+  for (const k of ['admin', 'task', 'banter', 'lookup', 'recall', 'research', 'general', 'web', 'code', 'image']) assert.equal(tierFor(k, ''), 'main', k);
+  assert.equal(tierFor('banter', 'banter:bulk'), 'bulk', 'ROUTE_TIERS moves banter to Sonnet if Opus gets tight');
 });
+
+test('game asks go to the browser, not banter', () => {
+  for (const q of ['play krillion', 'play todays krillion', 'play krillion. Use the browser', 'krillion again', 'solve todays wordle. dont cheat']) assert.equal(routeAsk(q).kind, 'task', q);
+});
+
 
 test('eval misroutes stay fixed', () => {
   const pub = { public: true };
