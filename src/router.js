@@ -83,7 +83,11 @@ export function isBrowserAsk(text) {
   const t = String(text || '');
   if (/\b(?:use|open|fire up|on|with|in) (?:your|ur|the|a) (?:own )?(?:browser|computer|pc|laptop|chrome)\b|\bbrowser ?(?:task|agent|use)\b|\bcomputer use\b/i.test(t)) return true;
   if (/\b(?:sign (?:me|us|him|her|them|everyone) up|register (?:me|us|him|her|them)|rsvp|fill (?:out|in) (?:the|this|that|my|our|a|an)\b|submit (?:the|this|that|my|our) (?:form|application|registration)|check ?out (?:the|my) cart|add (?:it |this |that )?to (?:the |my )?cart|book (?:a|the|me|us) (?:room|table|slot|ticket|flight|spot)|log ?in(?:to)? (?:to )?(?:the |my |our )?\S+ and)\b/i.test(t)) return true;
-  if (/\b(?:play|solve|beat|finish|do) (?:today'?s |todays |the |a |this |another |one more |more )?(?:daily |new )?(?:krillion|wordle|sudoku|connections|crossword|puzzle|game|captcha|level|chess (?:puzzle|game)|dive)\b/i.test(t)) return true;
+  // A word or two may sit between the article and the noun: "play the spangram game on nytimes" (Dec 17) took the
+  // banter path, and the reply came from the record of an earlier failed run instead of a new run.
+  if (/\b(?:play|solve|beat|finish|do|try) (?:today'?s |todays |the |a |an |this |another |one more |more )?(?:[\w'-]+ ){0,2}?(?:daily |new )?(?:krillion|wordle|sudoku|connections|crossword|puzzle|game|captcha|level|chess (?:puzzle|game)|dive|strands|spangram|spelling bee|letter ?boxed|mini|pips|tiles|minesweeper|2048|geoguessr)\b/i.test(t)) return true;
+  // NYT and other daily games by name, with a play-ish verb anywhere: "strands again", "do today's connections".
+  if (/\b(?:strands|spangram|wordle|connections|spelling bee|letter ?boxed|nyt games?|nytimes games?)\b/i.test(t) && /\b(?:play|solve|beat|finish|try|again|another|do|start|go)\b/i.test(t) && !/\b(?:what|how|why) (?:is|does|did|was)\b/i.test(t)) return true;
   // "play krillion", "krillion again", "another dive": Krillion asks are always browser work.
   if (/\bkrillion\b/i.test(t) && /\b(?:play|again|dive|go|run|try|start|score|today|daily|pack|lexicon)\b/i.test(t) && !/\b(?:what|how) (?:is|does|did)\b/i.test(t)) return true;
   if (/\b(?:screenshot|screen ?shot|screen ?cap)\b/i.test(t) && SITEISH.test(t)) return true;

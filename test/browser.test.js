@@ -48,11 +48,12 @@ test('the Lambda\'s presigned live-view URL matches the AWS SDK signer byte for 
 test('asks that need a browser route as commands', () => {
   for (const t of ['go to lu.ma/abc and rsvp me', 'sign me up for the hackathon on devpost', 'solve today\'s wordle', 'play the sudoku on websudoku.com',
     'use your computer to check our website', 'take a screenshot of agenticai.org', 'open https://example.com and click the first link',
-    'fill out this form https://forms.gle/x', 'can you register us for the AWS summit', 'use your browser to find the cheapest flight to SF']) {
+    'fill out this form https://forms.gle/x', 'can you register us for the AWS summit', 'use your browser to find the cheapest flight to SF',
+    'play the spangram game on nytimes', 'play strands', 'strands again', 'try today\'s connections', 'solve the nyt mini crossword']) {
     assert.ok(isBrowserAsk(t), t);
     assert.equal(routeAsk(t, { place: { public: false } }).kind, 'task', t);
   }
-  for (const t of ['who runs the club', 'what is the latest gpt model', 'lol', 'how does a browser work', 'what did ada say about the website yesterday', 'remind me at 5'])
+  for (const t of ['who runs the club', 'what is the latest gpt model', 'lol', 'how does a browser work', 'what did ada say about the website yesterday', 'remind me at 5', 'what is strands', 'how does wordle work', 'i played a game of pool yesterday lol'])
     assert.ok(!isBrowserAsk(t), t);
 });
 
