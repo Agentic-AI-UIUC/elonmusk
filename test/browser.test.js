@@ -313,9 +313,13 @@ test('the driver sizes its screen from the real window and knows browser keys an
 });
 
 test('Strands notes: the right ones are seeded and the wrong "portrait viewport" lesson is gone', async () => {
+  const { q: q0 } = await import('../src/db.js');
   const notes = _test.siteNotes('nytimes.com');
   assert.ok(notes.some((n) => /not mobile-only/.test(n) && /Continue to Strands/.test(n)), 'how to get to the board');
   assert.ok(notes.some((n) => /click the last letter again to submit/.test(n)), 'how to enter a word');
+  q0('INSERT INTO browser_site_notes (site, note, at, source) VALUES (?, ?, ?, ?)').run('nytimes.com', 'an old seed wording', Date.now(), 'seed');
+  _test.seedNotes();
+  assert.ok(!_test.siteNotes('nytimes.com').includes('an old seed wording'), 'a reworded seed replaces the old one');
   const { q } = await import('../src/db.js');
   q('INSERT INTO browser_site_notes (site, note, at, source) VALUES (?, ?, ?, ?)').run('nytimes.com', 'NYT Strands game at /games/strands requires a narrow/portrait viewport (less than ~700px wide) to render the game board.', Date.now(), 'driver');
   _test.seedNotes();

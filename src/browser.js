@@ -475,7 +475,7 @@ const SEED_NOTES = [
   ['krillion.io', 'Daily Dive: the home page starts today\'s dive. 7 prompts ("Name a ..."), each on a ~20-25 s timer: read the prompt, type ONE answer in the input and press Enter in the same turn. No long thinking: an answer that misses the timer scores 0.'],
   ['krillion.io', 'Scoring: rarer valid answers score more (Plankton 10, Schooler 30, Rare 60, Deep cut 85, 100 for the rarest). A wrong or invalid answer scores 0, so pick a rare answer you are sure is valid.'],
   ['nytimes.com', 'NYT Strands (/games/strands) plays fine in this desktop window: it is not mobile-only. The page tree always carries a hidden "Oh no! We can\u2019t fit everything on your screen. Please rotate your device." notice: ignore it, the screenshot shows the real state. After Play, an ad page can show first: click "Continue to Strands" (bottom right), then close How to Play. The 6x8 letter grid is on the right and its bottom rows sit below the fold, so scroll down a little until all 8 rows show before reading it.'],
-  ['nytimes.com', 'NYT Strands input: click the letters of a word in order (each must touch the last, diagonals count), then click the last letter again to submit; or drag through them with left_mouse_down, mouse_move per letter, left_mouse_up. The spangram touches two opposite sides of the grid. Escape clears a selection.'],
+  ['nytimes.com', 'NYT Strands input: click the letters of a word in order (each must touch the last, diagonals count), then click the last letter again to submit. Do the whole word in ONE turn: one computer left_click per letter plus the repeat click, all in the same reply (they all go in); a turn per letter runs out of steps. The spangram touches two opposite sides of the grid. Escape clears a selection. Three valid non-theme words earn a hint that lights up a theme word\'s letters. A word only counts once the found count goes up and its letters turn blue (yellow for the spangram); beige letters with the word shown on top are just selected, not submitted.'],
   ['krillion.io', 'One Daily Dive per day per browser profile. If the home page already shows today\'s result (score, depth, percentile, "Copy result"), it was played earlier: report it as already played, not as a new run. KEEP DIVING (/unlimited/classic) gives one extra dive, then asks $5 to unlock: never pay.'],
 ];
 // Notes a run saved that turned out wrong. Dec 17: a Strands run that could only see blank screenshots (the scrolled
@@ -488,6 +488,9 @@ function seedNotes() {
     for (const [site, re] of RETRACTED) {
       for (const r of q("SELECT id, note FROM browser_site_notes WHERE site = ? AND source != 'seed'").all(site)) if (re.test(r.note)) q('DELETE FROM browser_site_notes WHERE id = ?').run(r.id);
     }
+    // A seed reworded in SEED_NOTES replaces its old wording.
+    const keep = new Set(SEED_NOTES.map(([site, note]) => `${site}\n${note}`));
+    for (const r of q("SELECT id, site, note FROM browser_site_notes WHERE source = 'seed'").all()) if (!keep.has(`${r.site}\n${r.note}`)) q('DELETE FROM browser_site_notes WHERE id = ?').run(r.id);
     const have = q("SELECT 1 FROM browser_site_notes WHERE source = 'seed' AND site = ? AND note = ?");
     const ins = q('INSERT INTO browser_site_notes (site, note, at, source) VALUES (?, ?, ?, ?)');
     for (const [site, note] of SEED_NOTES) if (!have.get(site, note)) ins.run(site, note, Date.now(), 'seed');

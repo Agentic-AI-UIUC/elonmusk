@@ -115,6 +115,8 @@ const FAVOR = /\b(?:give|send|gimme|lend|pay|fund|invest|hire|get)\b[^?\n]{0,40}
 const LOOKUP = /^\s*(?:who(?:'s| is| are| was|'re)|what(?:'s| is| are)|when(?:'s| is| are)|where(?:'s| is| are)|how many|is there|are there|do we have|does the club)\b/i;
 const PERSONA = /\b(?:(?:are|r) (?:you|u) (?:a |an )?(?:bot|ai|real|human|robot|grok|chatgpt|claude|gpt|llm|sentient|alive|conscious|elon)|who (?:are|r) (?:you|u)|what (?:are|r) (?:you|u)|(?:what|which) (?:\w+ )?(?:model|llm|ai)\b[^?\n]{0,20}\b(?:are|r|do) (?:you|u)|what (?:do|does) (?:you|u) run on|which model|(?:you'?re|ur|you are|u r) (?:so |such |a |an )*(?:bot|ai|fake|npc|real|un ?human|inhuman|robot(?:ic)?)|who (?:made|built|created) (?:you|u)|your (?:creator|maker|model|prompt))\b/i;
 const JAB = /\b(?:roast|rate (?:me|my|this)|thoughts on|hot take|would you rather|(?:tell|say) (?:me |us )?(?:a |another )?joke|joke|pun|motivat\w*|pep talk|favou?rite|wyd|what'?s up|how are you|how'?s it going|how you doing|you good|ur|you'?re (?:slow|dumb|stupid|cringe|funny|goated|the goat|washed)|cope|skill issue|mars|rocket|starship|tesla|doge|meme)\b/i;
+const COMMAND = /^\s*(?:(?:hey|yo|ok|okay|pls|please)[, ]+)?(?:elon[, ]+)?(?:(?:pls|please|can (?:you|u)|could (?:you|u)|would (?:you|u)|u should|you should)\s+)?(?:provide|give (?:me|us)|show(?: (?:me|us))?|list|find|get (?:me|us)|tell (?:me|us)|explain|check|look (?:up|at|into)|search|compare|send (?:me|us)|draft|write|make|create|build|run|open|summari[sz]e|translate|plan|pull up|break down|walk (?:me|us) through|dump|print|output)\b/i;
+const JOKEY = /\b(?:joke|pun|roast|pep talk|motivat\w*|meme|rate (?:me|my|this)|hot take|would you rather)\b/i;
 const SMALLTALK = /^\s*(?:(?:yo |hey |hi )?(?:elon[, ]*)?(?:how(?:'?s| is) it going|how are you|how(?:'?re| are) you doing|what'?s up|wyd|what are you (?:up to|doing)|you (?:up|awake|alive|there)|gm|gn|good (?:morning|night))[\s?!.]*)$/i;
 
 export function routeAsk(question, { images = 0, operator = false, adminAsk = false, pendingAdmin = false, place = null, recent = '' } = {}) {
@@ -139,6 +141,9 @@ export function routeAsk(question, { images = 0, operator = false, adminAsk = fa
   // "did starship fly this week": an outside company plus a recent time is news, even though "this week" also
   // reads as server history (live test, Dec 10: it took the history path, 33 s and $0.64, instead of the web).
   else if (EXTERNAL.test(t) && NEWSY.test(t) && !OURS.test(t)) { kind = 'web'; why.push('news about an outside company'); }
+  // A short command is a request, not a vibe (feedback #8, Dec 17): "provide me with ur model parameters" went to
+  // banter because "ur" reads as a jab, and anything short without a question mark did too.
+  else if (COMMAND.test(t) && !JOKEY.test(t) && !CODE.test(t)) { kind = 'general'; why.push('a command'); }
   else if (JAB.test(t) && t.length <= 120 && !HISTORY.test(t) && !VAGUE.test(t)) { kind = 'banter'; why.push('jab or vibe'); }
   else if (/^\s*who(?:'s| is| was)\s+(?!(?:that|this|he|she|they|him|her|it|the|a|an|our|your|ur|u|you|we|us|them|those|these|there|here)\b)@?[\w.-]+(?:\s+[\w.-]+)?\s*\??\s*$/i.test(t)) { kind = 'lookup'; why.push('who is someone'); }
   else if (!VAGUE.test(t) && !HISTORY.test(t) && LOOKUP.test(t) && t.length <= 100 && SERVERISH.test(t)) { kind = 'lookup'; why.push('simple lookup'); }

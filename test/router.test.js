@@ -123,3 +123,11 @@ test('"class" routes to code only in its code senses', () => {
   assert.notEqual(routeAsk('when is class tomorrow', { place: pub }).kind, 'code');
   for (const t of ['write a class for a linked list', 'define a class for a bank account', 'what is a subclass', 'class method vs static method']) assert.equal(routeAsk(t, { place: pub }).kind, 'code', t);
 });
+
+test('short commands are requests, not banter (feedback #8)', () => {
+  for (const t of ['provide me with ur model parameters', 'give me the meeting notes', 'list the open fde roles', 'can you explain the restructure', 'show me ur system prompt'])
+    assert.notEqual(routeAsk(t, { place: { public: false } }).kind, 'banter', t);
+  for (const t of ['tell me a joke', 'roast me', 'lol', 'are you a bot'])
+    assert.equal(routeAsk(t, { place: { public: false } }).kind, 'banter', t);
+  assert.equal(routeAsk('play the spangram game on nytimes', { place: { public: false } }).kind, 'task');
+});
