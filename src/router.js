@@ -78,16 +78,22 @@ export function isNotionAsk(text) {
 
 // Work in a browser: "go to lu.ma and rsvp me", "sign us up for X", "fill out this form", "use your computer to...",
 // "solve today's wordle", "screenshot of our site". These are commands for browser_task, not web lookups.
+const CHAT_ABOUT_GAMES = /\b(?:do|did|have) (?:you|u) (?:ever |even |still |actually )?(?:play|like|enjoy|love|hate)\b|\bwhat (?:\w+ )?(?:games?|puzzles?) (?:do|did|have) (?:you|u)\b|\bfavou?rite (?:\w+ )?(?:games?|puzzles?)\b/i;
 const SITEISH = /https?:\/\/|\b[\w-]+\.(?:com|org|net|io|ai|co|dev|app|ma|edu|gov|so|me|gg|xyz)\b|\b(?:websites?|site|web ?page|page|portal|form|browser|online)\b/i;
 export function isBrowserAsk(text) {
   const t = String(text || '');
   if (/\b(?:use|open|fire up|on|with|in) (?:your|ur|the|a) (?:own )?(?:browser|computer|pc|laptop|chrome)\b|\bbrowser ?(?:task|agent|use)\b|\bcomputer use\b/i.test(t)) return true;
   if (/\b(?:sign (?:me|us|him|her|them|everyone) up|register (?:me|us|him|her|them)|rsvp|fill (?:out|in) (?:the|this|that|my|our|a|an)\b|submit (?:the|this|that|my|our) (?:form|application|registration)|check ?out (?:the|my) cart|add (?:it |this |that )?to (?:the |my )?cart|book (?:a|the|me|us) (?:room|table|slot|ticket|flight|spot)|log ?in(?:to)? (?:to )?(?:the |my |our )?\S+ and)\b/i.test(t)) return true;
+  // "do you play chess", "what games do you like": chat about games, not a run. "can you play..." stays a request.
+  const gameChat = CHAT_ABOUT_GAMES.test(t) && !/\b(?:can|could|would|will) (?:you|u) (?:please |pls )?(?:play|solve|beat|finish|do|try)\b/i.test(t);
   // A word or two may sit between the article and the noun: "play the spangram game on nytimes" (Dec 17) took the
-  // banter path, and the reply came from the record of an earlier failed run instead of a new run.
-  if (/\b(?:play|solve|beat|finish|do|try) (?:today'?s |todays |the |a |an |this |another |one more |more )?(?:[\w'-]+ ){0,2}?(?:daily |new )?(?:krillion|wordle|sudoku|connections|crossword|puzzle|game|captcha|level|chess (?:puzzle|game)|dive|strands|spangram|spelling bee|letter ?boxed|mini|pips|tiles|minesweeper|2048|geoguessr)\b/i.test(t)) return true;
+  // banter path, and the reply came from the record of an earlier failed run instead of a new run. Plurals count
+  // too (feedback #9: "games" missed the singular-only noun and a site's games went to banter and a web search).
+  if (!gameChat && /\b(?:play|solve|beat|finish|do|try) (?:today'?s |todays |the |a |an |this |another |one more |more |some |a few |all )?(?:[\w'-]+ ){0,2}?(?:daily |new )?(?:krillion|wordle|sudoku|connections|crossword|puzzle|game|captcha|level|chess (?:puzzle|game)|dive|strands|spangram|spelling bee|letter ?boxed|mini|pips|tiles|minesweeper|2048|geoguessr|crossclimb)s?\b/i.test(t)) return true;
   // NYT and other daily games by name, with a play-ish verb anywhere: "strands again", "do today's connections".
-  if (/\b(?:strands|spangram|wordle|connections|spelling bee|letter ?boxed|nyt games?|nytimes games?)\b/i.test(t) && /\b(?:play|solve|beat|finish|try|again|another|do|start|go)\b/i.test(t) && !/\b(?:what|how|why) (?:is|does|did|was)\b/i.test(t)) return true;
+  if (!gameChat && /\b(?:strands|spangram|wordle|connections|spelling bee|letter ?boxed|crossclimb|nyt games?|nytimes games?)\b/i.test(t) && /\b(?:play|solve|beat|finish|try|again|another|do|start|go)\b/i.test(t) && !/\b(?:what|how|why) (?:is|does|did|was)\b/i.test(t)) return true;
+  // LinkedIn's daily games have everyday names (queens, tango, zip, pinpoint), so they count only next to "linkedin".
+  if (!gameChat && /\blinkedin\b/i.test(t) && /\b(?:play|solve|beat|finish|do|try|start|again)\b/i.test(t) && /\b(?:games?|puzzles?|queens|tango|zip|pinpoint|crossclimb|mini sudoku)\b/i.test(t) && !/\b(?:what|how|why) (?:is|are|does|did|was)\b/i.test(t)) return true;
   // "play krillion", "krillion again", "another dive": Krillion asks are always browser work.
   if (/\bkrillion\b/i.test(t) && /\b(?:play|again|dive|go|run|try|start|score|today|daily|pack|lexicon)\b/i.test(t) && !/\b(?:what|how) (?:is|does|did)\b/i.test(t)) return true;
   if (/\b(?:screenshot|screen ?shot|screen ?cap)\b/i.test(t) && SITEISH.test(t)) return true;

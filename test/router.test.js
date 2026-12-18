@@ -131,3 +131,14 @@ test('short commands are requests, not banter (feedback #8)', () => {
     assert.equal(routeAsk(t, { place: { public: false } }).kind, 'banter', t);
   assert.equal(routeAsk('play the spangram game on nytimes', { place: { public: false } }).kind, 'task');
 });
+
+test('plural game asks and LinkedIn games go to the browser; chat about games does not (feedback #9)', () => {
+  const internal = { public: false };
+  for (const t of ['play a couple of linkedin games', 'play some word games on example.com', 'solve the puzzles on krillion.io',
+    'can you do todays queens on linkedin', 'try the zip puzzle on linkedin', 'do the crossclimb', 'finish the linkedin tango'])
+    assert.equal(routeAsk(t, { place: internal }).kind, 'task', t);
+  for (const t of ['do you play chess', 'what games do you like', 'favorite puzzle game?', 'did you play strands today?',
+    'try to pinpoint the bug', 'zip the folder for me', 'what is linkedin queens'])
+    assert.notEqual(routeAsk(t, { place: internal }).kind, 'task', t);
+  assert.equal(routeAsk('can you play wordle', { place: internal }).kind, 'task', 'a can-you ask is a request');
+});

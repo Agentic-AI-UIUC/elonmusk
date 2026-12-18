@@ -73,21 +73,37 @@ function episodeFor(u, refs) {
   const me = botId();
   const reply = after.find((m) => m.author_id === me && m.created_at >= u.ts - 60_000);
   const humans = after.filter((m) => m.author_id !== me && !m.author_bot && m.created_at > u.ts).slice(0, 12);
-  const actions = q('SELECT tool, action, target, result, status FROM admin_actions WHERE channel_id = ? AND ts BETWEEN ? AND ?').all(u.channel_id, asked, u.ts + 30_000);
-  const pend = q('SELECT tool, summary, status FROM admin_pending WHERE channel_id = ? AND ts BETWEEN ? AND ?').all(u.channel_id, asked, u.ts + 30_000);
-  const rem = q('SELECT id, channel_id, text, status FROM commitments WHERE created_by = ? AND created_at BETWEEN ? AND ?').all(u.user_id, asked, u.ts + 30_000);
   const lines = [
     `[${fmtTime(u.ts, true)}] ${u.user_name} asked: ${truncate(u.question, 600)}`,
     `Elon answered${reply ? ` (${ref(reply)})` : ''}: ${truncate(u.answer, 1200)}`,
     `Tools called: ${(() => { try { return JSON.parse(u.tools || '[]').join(', ') || 'none'; } catch { return 'unknown'; } })()}`,
-    `What really changed: ${[...actions.map((a) => `${a.tool}.${a.action} ${a.target || ''} -> ${truncate(a.result || '', 120)} [${a.status}]`),
-      ...pend.map((p) => `waiting for a yes: ${truncate(p.summary, 120)} [${p.status}]`),
-      ...rem.map((r) => `reminder #${r.id} [${r.status}]`)].join('; ') || 'nothing recorded'}`,
+    `What really changed: ${whatChanged({ channelId: u.channel_id, userId: u.user_id, from: asked, to: u.ts + 30_000 })}`,
   ];
   const path = pathNote(u.layers);
   if (path) lines.push(path);
   if (humans.length) lines.push('Then:', ...humans.map((m) => `  (${ref(m)}) ${m.author_name}: ${truncate(m.content, 300)}`));
   return { text: lines.join('\n'), ids: new Set(humans.map((m) => m.id)) };
+}
+
+// Tables owned by other modules (browser.js, notion.js) may not exist in a bare test database.
+const rowsOf = (sql, ...args) => { try { return q(sql).all(...args); } catch (e) { if (/no such table/.test(e.message)) return []; throw e; } };
+
+// The tool records for one answer: admin actions, parked actions, reminders, browser runs and Notion edits.
+// Browser runs and Notion edits were missing until Dec 18, so real browser runs (finished ones too) reached the
+// review as "nothing recorded" and it filed the browser as silently failing (feedback #10).
+export function whatChanged({ channelId, userId, from, to }) {
+  const actions = rowsOf('SELECT tool, action, target, result, status FROM admin_actions WHERE channel_id = ? AND ts BETWEEN ? AND ?', channelId, from, to);
+  const pend = rowsOf('SELECT tool, summary, status FROM admin_pending WHERE channel_id = ? AND ts BETWEEN ? AND ?', channelId, from, to);
+  const rem = rowsOf('SELECT id, channel_id, text, status FROM commitments WHERE created_by = ? AND created_at BETWEEN ? AND ?', userId, from, to);
+  const runs = rowsOf('SELECT id, goal, status, summary, steps, url FROM browser_tasks WHERE channel_id = ? AND at BETWEEN ? AND ? ORDER BY at', channelId, from, to);
+  const edits = rowsOf('SELECT action, title, changes, undone_at FROM notion_edits WHERE channel_id = ? AND at BETWEEN ? AND ? ORDER BY at', channelId, from, to);
+  return [
+    ...actions.map((a) => `${a.tool}.${a.action} ${a.target || ''} -> ${truncate(a.result || '', 120)} [${a.status}]`),
+    ...pend.map((p) => `waiting for a yes: ${truncate(p.summary, 120)} [${p.status}]`),
+    ...rem.map((r) => `reminder #${r.id} [${r.status}]`),
+    ...runs.map((b) => `browser run #${b.id} [${b.status || 'running'}, ${b.steps ?? 0} steps]: ${truncate(b.goal || '', 160)} -> report: ${truncate(b.summary || '(none yet)', 400)}`),
+    ...edits.map((n) => `notion.${n.action} "${truncate(n.title || '', 80)}"${n.changes ? ` ${truncate(n.changes, 120)}` : ''}${n.undone_at ? ' [undone]' : ''}`),
+  ].join('; ') || 'nothing recorded';
 }
 
 // The layered pipeline's own record: which path the router picked and what the fact-check flagged before posting.
@@ -151,6 +167,7 @@ How to judge:
 - Don't restate rules he already follows. Don't write lessons about one-off facts (dates, who owns what); those live in the archive.
 - A lesson must say what to do, in one or two plain sentences, as an instruction to Elon ("When an operator answers a go-ahead with a bare yes, confirm the waiting action right away instead of asking again.").
 - Episodes may carry a "Path" line: the router's pick for that ask (banter, recall, research, admin, task, web, code, image) and what the fact-check flagged before the reply posted. The check sees only part of the history, so a flag is not proof the answer was wrong: don't file an accuracy issue or write a lesson on a flag alone, only when people in the episode or the tool records show the answer was wrong. A real question answered on the banter path, or the same kind of flag again and again, is a signal: a lesson if it's about how he answers, a code issue if the router itself picked wrong.
+- "What really changed" lists admin actions, actions waiting for a yes, reminders, browser runs (status, steps and the run's own report) and Notion edits. "nothing recorded" means none of those happened (a plain reply or a web lookup), not that a tool returned nothing. Judge a browser run by its status and report.
 - If the problem is in the code (a tool that fails, an ability he lacks, a bug, a missing permission), file a code issue instead of a lesson. Say what happened, what should happen, and point at the evidence refs.
 
 You also get the lessons already active here. You may keep them (do nothing), update one (same id, better text), or retire one (it's wrong, outdated or contradicted). Keep the list short: at most ${MAX_LESSONS} active, merging overlaps.
