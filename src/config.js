@@ -8,6 +8,8 @@ const US_REGIONS = 'us-east-2,us-east-1,us-west-2,us-west-1';
 const GLOBAL_REGIONS = 'us-east-2,us-east-1,us-west-2,us-west-1,eu-west-1,eu-central-1,ap-northeast-1,ap-southeast-1,ap-southeast-2';
 // "anthropic.claude-opus-4-6-v1" -> "Claude Opus 4.6", for "what model are you" and the logs.
 export function prettyModel(id) {
+  const g = String(id || '').match(/grok-(\d+)(?:[.-](\d+))?/i);
+  if (g) return `Grok ${g[1]}${g[2] ? `.${g[2]}` : ''}`;
   const m = String(id || '').match(/claude-(opus|sonnet|haiku)-(\d+)-(\d{1,2})(?!\d)/i) || String(id || '').match(/claude-(\d+)-(\d{1,2})-(opus|sonnet|haiku)/i);
   if (!m) return id || '';
   const [fam, maj, min] = /\d/.test(m[1]) ? [m[3], m[1], m[2]] : [m[1], m[2], m[3]];
@@ -24,6 +26,9 @@ function model(prefix, d) {
     contextTokens: num(e('CONTEXT_TOKENS'), d.contextTokens),
     rpm: num(e('RPM'), d.rpm),
     vision: e('VISION') !== 'false',
+    // Set <PREFIX>_BASE_URL to call an OpenAI-compatible endpoint (Bedrock mantle, e.g. Grok) instead of Claude.
+    baseURL: (e('BASE_URL') || '').trim(),
+    apiKey: (e('API_KEY') || process.env.LLM_API_KEY || '').trim(),
     usRegions: regions(e('US_REGIONS') ?? process.env.LLM_US_REGIONS, US_REGIONS),
     globalRegions: regions(e('GLOBAL_REGIONS') ?? process.env.LLM_GLOBAL_REGIONS, GLOBAL_REGIONS),
   };
@@ -71,6 +76,8 @@ export const cfg = {
     effortPublic: process.env.LLM_REASONING_PUBLIC || 'low',
   }),
   bulk: model('BULK', { model: 'anthropic.claude-sonnet-4-6', label: 'Claude Sonnet 4.6', maxTokens: 16000, timeoutMs: 150000, contextTokens: 1_000_000, rpm: 10 }),
+  // The browser driver needs Claude (computer-use tool). When main and bulk are not Claude it uses this one.
+  browserLlm: model('BROWSER_LLM', { model: 'anthropic.claude-sonnet-4-6', label: 'Claude Sonnet 4.6', maxTokens: 16000, timeoutMs: 150000, contextTokens: 1_000_000, rpm: 10 }),
   fallback: model('FALLBACK', { model: 'anthropic.claude-haiku-4-5-20251001-v1:0', label: 'Claude Haiku 4.5', maxTokens: 8000, timeoutMs: 60000, contextTokens: 200_000, rpm: 10, effort: false, thinking: false }),
   // Test hook: send Bedrock calls to this URL instead of AWS (test/fallback.test.js).
   llmEndpoint: (process.env.LLM_ENDPOINT || '').trim(),
@@ -100,6 +107,8 @@ export const cfg = {
     'anthropic.claude-opus-4-6-v1': [5, 0.5, 25, 6.25],
     'anthropic.claude-sonnet-4-6': [3, 0.3, 15, 3.75],
     'anthropic.claude-haiku-4-5-20251001-v1:0': [1, 0.1, 5, 1.25],
+    'xai.grok-4.6': [2.2, 0.55, 6.6],
+    'xai.grok-4.3': [1.25, 0.2, 2.5],
     ...(() => { try { return JSON.parse(process.env.MODEL_PRICES || '{}'); } catch { return {}; } })(),
   },
 

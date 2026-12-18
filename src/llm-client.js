@@ -298,9 +298,54 @@ function wrapErr(e, lane) {
   return err;
 }
 
+// ---------- OpenAI-compatible endpoints (Bedrock mantle: Grok) ----------
+// A model with baseURL is called as chat completions with a bearer key. The bot already speaks this shape, so the
+// body passes through with Claude-only fields removed. convId becomes xAI's x-grok-conv-id (prompt-cache reuse).
+const OPENAI_KEYS = new Set(['messages', 'tools', 'tool_choice', 'max_tokens', 'temperature', 'top_p', 'reasoning_effort', 'response_format', 'stop']);
+function openaiBody(m, body) {
+  const out = { model: m.model };
+  for (const [k, v] of Object.entries(body)) if (OPENAI_KEYS.has(k)) out[k] = v;
+  out.messages = (body.messages || []).map(({ _blocks, _model, ...msg }) => {
+    if (typeof msg.content === 'string') msg.content = msg.content.split(CACHE_MARK).join('\n');
+    else if (Array.isArray(msg.content)) msg.content = msg.content.map((p) => (p?.type === 'text' ? { ...p, text: String(p.text || '').split(CACHE_MARK).join('\n') } : p));
+    return msg;
+  });
+  if (!m.vision) out.messages = stripImages(out.messages);
+  // Grok reasons before every answer, so a small max_tokens leaves no room for the answer.
+  out.max_tokens = Math.max(4000, body.max_tokens || m.maxTokens || 8000);
+  return out;
+}
+async function openaiOnce(m, body, { timeoutMs, convId } = {}) {
+  const left = timeoutMs || m.timeoutMs || 120_000;
+  const headers = { Authorization: `Bearer ${m.apiKey}`, 'Content-Type': 'application/json' };
+  if (convId) headers['x-grok-conv-id'] = String(convId).slice(0, 120);
+  let res;
+  try {
+    res = await fetch(`${m.baseURL.replace(/\/$/, '')}/chat/completions`, { method: 'POST', headers, body: JSON.stringify(openaiBody(m, body)), signal: AbortSignal.timeout(left) });
+  } catch (e) {
+    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') throw Object.assign(new Error(`${m.model} timed out after ${Math.round(left / 1000)}s`), { name: 'TimeoutError' });
+    throw e;
+  }
+  const text = await res.text();
+  if (!res.ok) throw Object.assign(new Error(`${m.model} ${res.status}: ${text.slice(0, 300)}`), { status: res.status, ...(res.status === 429 ? { name: 'ThrottlingException' } : {}) });
+  const j = JSON.parse(text);
+  const choice = j.choices?.[0];
+  if (!choice) throw new Error(`${m.model}: empty response`);
+  const u = j.usage || {};
+  const usage = { prompt_tokens: u.prompt_tokens || 0, completion_tokens: u.completion_tokens || 0, prompt_tokens_details: { cached_tokens: u.prompt_tokens_details?.cached_tokens || 0, cache_write_tokens: 0 } };
+  stats.calls++; stats.input += usage.prompt_tokens; stats.cached += usage.prompt_tokens_details.cached_tokens;
+  const message = { role: 'assistant', content: choice.message?.content ?? null, ...(choice.message?.tool_calls?.length ? { tool_calls: choice.message.tool_calls } : {}), _model: m.model };
+  return { message, finish: choice.finish_reason, usage, model: m.model, lane: 'mantle' };
+}
+const isClaude = (m) => !!m?.model && !m.baseURL;
+
 // One call on one model, rotating through its lanes. Throws on error or timeout.
 // opts: { timeoutMs, maxWaitMs (how long to wait for a free lane), raw (body is already an Anthropic request) }
-export async function chatOnce(m, body, { timeoutMs, maxWaitMs } = {}) {
+export async function chatOnce(m, body, { timeoutMs, maxWaitMs, convId } = {}) {
+  if (m?.baseURL) {
+    if (body.anthropic_version) throw Object.assign(new Error(`${m.model} cannot take a native Claude request`), { status: 400 });
+    return openaiOnce(m, body, { timeoutMs, convId });
+  }
   const req = body.anthropic_version ? body : await toAnthropic(body, m);
   const payload = JSON.stringify(req);
   const deadline = Date.now() + (timeoutMs || m.timeoutMs || 120_000);
@@ -376,7 +421,7 @@ const tooBig = (e) => /prompt is too long|too many tokens|context (?:length|wind
 // Try the tier's chain in order: main -> bulk -> fallback, or bulk -> main -> fallback. Lanes handle rate limits
 // inside chatOnce; a model that errors or times out hands over to the next one. A prompt too big for a model's
 // window skips it. Returns { message, usage, model, usedFallback, tier, ms }.
-export async function chat(body, { tier = 'main', timeoutMs, maxWaitMs } = {}) {
+export async function chat(body, { tier = 'main', timeoutMs, maxWaitMs, convId } = {}) {
   const chain = (tier === 'bulk' ? [MODELS.bulk, MODELS.main, MODELS.fallback] : [MODELS.main, MODELS.bulk, MODELS.fallback])
     .filter((m, i, a) => m?.model && a.findIndex((x) => x?.model === m.model) === i);
   let lastErr = null;
@@ -385,7 +430,7 @@ export async function chat(body, { tier = 'main', timeoutMs, maxWaitMs } = {}) {
     const t0 = Date.now();
     // The first model gets the caller's deadline (short for banter); backups get their own normal timeout.
     try {
-      const r = await chatOnce(m, body, { timeoutMs: i === 0 ? timeoutMs : undefined, maxWaitMs: i === 0 ? maxWaitMs : Math.min(maxWaitMs ?? 8000, 8000) });
+      const r = await chatOnce(m, body, { convId, timeoutMs: i === 0 ? timeoutMs : undefined, maxWaitMs: i === 0 ? maxWaitMs : Math.min(maxWaitMs ?? 8000, 8000) });
       return { ...r, usedFallback: i > 0, tier, ms: Date.now() - t0 };
     } catch (e) {
       lastErr = e;
@@ -419,7 +464,8 @@ export function modelSummary() {
 // A native Anthropic request (the browser driver builds these itself: computer-use tool, image tool results),
 // on main and then bulk if main can't take it. Returns chatOnce's result; r.raw is Claude's response.
 export async function callRaw(req, { timeoutMs, maxWaitMs, tier = 'main' } = {}) {
-  const chain = (tier === 'bulk' ? [MODELS.bulk, MODELS.main] : [MODELS.main, MODELS.bulk]).filter((m) => m?.model);
+  let chain = (tier === 'bulk' ? [MODELS.bulk, MODELS.main] : [MODELS.main, MODELS.bulk]).filter(isClaude);
+  if (!chain.length && isClaude(cfg.browserLlm)) chain = [cfg.browserLlm];
   let lastErr = null;
   for (const [i, m] of chain.entries()) {
     const t0 = Date.now();
