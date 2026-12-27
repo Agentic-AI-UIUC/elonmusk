@@ -8,7 +8,7 @@ for a in "$@"; do case $a in --no-restart) RESTART=0;; --register) REGISTER=1;; 
 # The release is a tarball of this working tree, so private (gitignored) knowledge files missing here
 # would vanish from the live bot. Refuse unless that's on purpose.
 MISSING=""
-for f in knowledge/people.json knowledge/people.linkedin.json knowledge/internal-notes.md; do
+for f in knowledge/people.json knowledge/people.linkedin.json knowledge/internal-notes.md knowledge/exec-notes.md knowledge/context-guards.json; do
   [ -f "$(dirname "$0")/../$f" ] || MISSING="$MISSING $f"
 done
 if [ -n "$MISSING" ] && [ "$ALLOW_MISSING" != 1 ]; then

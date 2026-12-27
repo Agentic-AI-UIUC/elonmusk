@@ -17,6 +17,8 @@ knowledge/people.json
 knowledge/people.linkedin.json
 # private: MTS and exec context
 knowledge/internal-notes.md
+knowledge/exec-notes.md
+knowledge/context-guards.json
 
 # OS / editor noise
 .DS_Store

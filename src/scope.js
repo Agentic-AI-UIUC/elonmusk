@@ -14,7 +14,7 @@ export function baseId(id) {
 
 // May something that came from `sourceId` (a channel or thread) be used in `place`?
 export function sourceAllowed(place, sourceId) {
-  if (!sourceId) return true;
+  if (!sourceId) return false;
   if (!place) return false;
   if (place.channelId === sourceId || place.baseId === sourceId) return true;
   const r = parentOf(sourceId);
@@ -33,7 +33,7 @@ export function visibleFacts(place, mode) {
     if (mode === 'public' || place?.public) return false;
     if (f.scope === 'private') return sourceAllowed(place, f.source_channel_id);
     // 'mts': places the whole MTS audience shares, or private places whose readers can read all of MTS.
-    return !place || place.kind === 'mts' || place.includesMts;
+    return !!place?.includesMts;
   });
 }
 

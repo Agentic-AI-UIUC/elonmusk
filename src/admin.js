@@ -226,7 +226,7 @@ export function lastActivity(channelId) {
 const TYPE_NAMES = { [ChannelType.GuildText]: 'text', [ChannelType.GuildVoice]: 'voice', [ChannelType.GuildCategory]: 'category', [ChannelType.GuildAnnouncement]: 'announcement', [ChannelType.GuildForum]: 'forum', [ChannelType.GuildStageVoice]: 'stage', [ChannelType.GuildMedia]: 'media' };
 
 // In a place whose audience isn't everyone who could see a channel, show it without leaking content.
-export const visibleName = (c, ctx) => (!ctx.place || ctx.place.kind === 'private' || ctx.place.allowed.has(c.id) || c.type === ChannelType.GuildCategory ? label(c) : ctx.place.public ? null : `#${c.name} (private)`);
+export const visibleName = (c, ctx) => (!ctx.place || ctx.place.allowed.has(c.id) || c.type === ChannelType.GuildCategory ? label(c) : null);
 
 // ---------- read-only views ----------
 
@@ -269,7 +269,7 @@ export async function server_info(args, ctx) {
       let privateCount = 0;
       for (const c of chans.sort((a, b) => a.rawPosition - b.rawPosition)) {
         const seen = c.permissionsFor(mine)?.has(P.ViewChannel);
-        if (ctx.place?.public && (!seen || !visibleName(c, ctx))) { privateCount++; continue; }
+        if (!seen || !visibleName(c, ctx)) { privateCount++; continue; }
         const a = lastActivity(c.id);
         const threads = q('SELECT COUNT(*) n FROM channels WHERE parent_id = ? AND is_thread = 1').get(c.id).n;
         out.push(`  - ${seen ? visibleName(c, ctx) : `[hidden from me: ${c.id}]`} ${TYPE_NAMES[c.type] || ''}${seen ? `, ${audienceLabel(c)}, last ${a.t ? fmtTime(a.t, true) : 'never'}, ${a.n30 || 0} msgs/30d${threads ? `, ${threads} threads` : ''}` : ''}${c.topic ? `, topic: ${truncate(c.topic, 60)}` : ''}`);
@@ -301,14 +301,14 @@ export async function cleanup_report(args, ctx) {
   }
   if (never.length) lines.push(`Text channels with no messages ever: ${never.map((c) => visibleName(c, ctx) || 'a private channel').join(', ')}.`);
   if (stale.length) lines.push(`Idle channels: ${stale.sort((x, y) => x[1].t - y[1].t).map(([c, a]) => `${visibleName(c, ctx) || 'a private channel'} (last ${fmtTime(a.t, true)}, ${a.n} msgs)`).join('; ')}.`);
-  const idleThreads = q(`SELECT c.id, c.name, p.name pname, c.is_private, MAX(m.created_at) last, COUNT(m.id) n FROM channels c LEFT JOIN channels p ON p.id = c.parent_id
-                         LEFT JOIN messages m ON m.channel_id = c.id WHERE c.is_thread = 1 GROUP BY c.id`).all();
+  const idleThreads = q(`SELECT c.id, c.name, c.parent_id, p.name pname, c.is_private, MAX(m.created_at) last, COUNT(m.id) n FROM channels c LEFT JOIN channels p ON p.id = c.parent_id
+                         LEFT JOIN messages m ON m.channel_id = c.id WHERE c.is_thread = 1 GROUP BY c.id`).all()
+    .filter((t) => !ctx.place || (t.is_private ? ctx.place.ownPrivateThreadId === t.id : ctx.place.allowed.has(t.parent_id)));
   const emptyT = idleThreads.filter((t) => !t.n);
   const dupes = new Map();
   for (const t of idleThreads) { const k = norm(t.name); dupes.set(k, [...(dupes.get(k) || []), t]); }
   const dupList = [...dupes.values()].filter((v) => v.length > 1);
-  const pubT = (t) => !ctx.place?.public || (!t.is_private && ctx.place.allowed.has(q('SELECT parent_id FROM channels WHERE id = ?').get(t.id)?.parent_id));
-  if (emptyT.filter(pubT).length) lines.push(`Empty threads: ${emptyT.filter(pubT).map((t) => `"${t.name}" in #${t.pname}`).join(', ')}.`);
+  if (emptyT.length) lines.push(`Empty threads: ${emptyT.map((t) => `"${t.name}" in #${t.pname}`).join(', ')}.`);
   if (dupList.length) lines.push(`Duplicate thread names: ${dupList.map((v) => v.map((t) => `"${t.name}" in #${t.pname} (${t.n} msgs)`).join(' vs ')).join('; ')}.`);
   const oldT = idleThreads.filter((t) => t.n && t.last < cutoff && !t.is_private);
   if (oldT.length) lines.push(`Threads idle ${idle}+ days (${oldT.length}): ${oldT.slice(0, 25).map((t) => `"${t.name}" in #${t.pname}`).join(', ')}${oldT.length > 25 ? ' …' : ''}. Discord auto-archives these; lock them if they should stay closed.`);
@@ -610,7 +610,7 @@ export async function manage_role(args, ctx) {
     if (!targets.length) return `Nothing to do: ${action === 'add' ? 'they already have' : "they don't have"} ${role.name}.`;
     const fromRole = args.from_role ? findRole(args.from_role, ctx) : null;
     const asked = ctx.question == null || askNamesRoleChange(ctx.question, { role, targets, fromRole, askerId: ctx.asker?.id });
-    if (targets.length > BULK_CONFIRM || (action === 'remove' && role.id === cfg.mtsRoleId) || !asked) {
+    if (targets.length > BULK_CONFIRM || (action === 'remove' && (cfg.fdeRoleIds.has(role.id) || cfg.execRoleIds.has(role.id))) || !asked) {
       const wait = needConfirm(ctx, 'manage_role', args, `${action} role "${role.name}" ${action === 'add' ? 'to' : 'from'} ${targets.length} member${targets.length === 1 ? '' : 's'} (${targets.slice(0, 12).map((m) => m.displayName).join(', ')}${targets.length > 12 ? ', …' : ''})${asked ? '' : '. Their message did not name this role and these people, so show them exactly who gets what'}`);
       if (wait) return wait;
     }
@@ -777,7 +777,7 @@ export async function auto_roles(args, ctx) {
       const role = findRole(r, ctx);
       const blk = roleBlocker(role, ctx);
       if (blk) return `Not done: ${r}: ${blk}.`;
-      if (role.id === cfg.mtsRoleId || role.permissions.has(P.ManageMessages) || role.permissions.has(P.ManageChannels)) return `Not done: "${role.name}" carries access or mod powers; I won't hand it to everyone who joins.`;
+      if ((cfg.fdeRoleIds.has(role.id) || cfg.execRoleIds.has(role.id)) || role.permissions.has(P.ManageMessages) || role.permissions.has(P.ManageChannels)) return `Not done: "${role.name}" carries access or mod powers; I won't hand it to everyone who joins.`;
       roles.push(role.id);
     }
     if (!roles.length && !cur.roles.length) return 'Not done: which role(s) should new members get? (e.g. "member")';

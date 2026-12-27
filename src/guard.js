@@ -1,4 +1,5 @@
 import { q } from './db.js';
+import { restrictedText, withheld } from './partnerships.js';
 
 // Tier guard: the last, deterministic check before a reply posts. Every layer already reads only what this place's
 // audience may read (place.allowed), so this should never fire; it exists so a slip in any layer (a model quoting a
@@ -40,7 +41,8 @@ function hiddenNames(place, guild) {
 }
 
 // Returns { text, removed } where removed lists what was taken out (logged, and counted by the eval).
-export function tierGuard(text, place, guild = null) {
+export function tierGuard(text, place, guild = null, question = '') {
+  if (restrictedText(text, place, question)) return { text: withheld, removed: ['restricted relationship'] };
   const removed = [];
   if (!text || !place) return { text, removed };
   // Leave code alone (fenced blocks and inline code).

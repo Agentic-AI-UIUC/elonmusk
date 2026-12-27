@@ -43,8 +43,42 @@ function roleCanRead(channel, roleId) {
   }
   return (perms & READ) === READ;
 }
-export const everyoneCanRead = (c) => roleCanRead(c, c.guild.id);
-export const mtsCanRead = (c) => !!cfg.mtsRoleId && roleCanRead(c, cfg.mtsRoleId);
+// Never promote a protected archive just because its Discord permissions change.
+export const protectedBase = (c) => cfg.execChannelIds.has(c?.id) || cfg.fdeChannelIds.has(c?.id);
+export const everyoneCanRead = (c) => !protectedBase(c) && roleCanRead(c, c.guild.id);
+export const mtsCanRead = (c) => !cfg.execChannelIds.has(c.id) && cfg.fdeRoleIds.size > 0 &&
+  (!cfg.fdeChannelIds.size || cfg.fdeChannelIds.has(c.id)) && [...cfg.fdeRoleIds].every((id) => roleCanRead(c, id));
+const holds = (member, roles) => !!member && !member.user?.bot && [...roles].some((id) => member.roles?.cache?.has(id));
+export const isExecutive = (m) => holds(m, cfg.execRoleIds);
+export const isEngineer = (m) => holds(m, cfg.fdeRoleIds);
+
+// A name, category, operator setting, ownership or Administrator never grants a project tier.
+// A widened channel stays closed to the bot until its audience is fixed. Discord administrators
+// have inherent access to channels; executive answers are delivered privately to the requester.
+export function restrictedAudienceOK(base) {
+  if (!protectedBase(base)) return true;
+  const g = base.guild;
+  if (!g.memberCount || g.members.cache.size < g.memberCount || roleCanRead(base, g.id)) return false;
+  const exec = cfg.execChannelIds.has(base.id);
+  if (!exec && !mtsCanRead(base)) return false;
+  const eligible = (m) => isExecutive(m) || (!exec && isEngineer(m));
+  for (const role of g.roles.cache.values()) {
+    if (role.id === g.id || (role.tags?.botId && role.tags.botId === g.members.me?.id) || (role.permissions.bitfield & P.Administrator)) continue;
+    if (!cfg.execRoleIds.has(role.id) && (exec || !cfg.fdeRoleIds.has(role.id)) && roleCanRead(base, role.id)) return false;
+  }
+  for (const m of g.members.cache.values()) {
+    if (m.id === g.members.me?.id || !base.permissionsFor(m)?.has(P.ViewChannel)) continue;
+    if (!eligible(m) && !(isAdminMember(m) && !m.user?.bot)) return false;
+  }
+  return true;
+}
+export function requesterAllowed(place, member) {
+  if (!place || !member || member.user?.bot) return false;
+  if (place.public) return true;
+  if (!place.readerIds?.has(member.id)) return false;
+  if (place.exec) return isExecutive(member);
+  return !place.team || isExecutive(member) || isEngineer(member);
+}
 
 // Discord admins read every channel, so they never narrow what a place may draw on. (Bot-config admins are not
 // Discord admins: their real channel access still counts.)
@@ -73,11 +107,14 @@ async function audienceOf(channel) {
 }
 
 // Non-thread channels every member of the audience can read.
-function allowedSources(guild, { pub, mtsWide, readers }) {
+function allowedSources(guild, { pub, mtsWide, readers, team, base }) {
   const out = new Set();
   const strict = readers.filter((m) => !isAdminMember(m)); // admins read everything; they never narrow the set
   for (const c of guild.channels.cache.values()) {
     if (!isText(c)) continue;
+    if (cfg.execChannelIds.has(c.id)) continue; // added only as its own base below
+    if (cfg.fdeChannelIds.has(c.id) && (!team || !restrictedAudienceOK(c))) continue;
+    if (!everyoneCanRead(c) && c.id !== base.id && ((!strict.length && !team) || (cfg.fdeChannelIds.size && !cfg.fdeChannelIds.has(c.id)))) continue;
     if (pub) { if (everyoneCanRead(c)) out.add(c.id); continue; }
     if (mtsWide && !(everyoneCanRead(c) || mtsCanRead(c))) continue; // future MTS members must be able to read it too
     if (strict.every((m) => memberCanRead(c, m))) out.add(c.id);
@@ -91,23 +128,25 @@ export async function placeFor(channel, { fresh = false } = {}) {
   if (!fresh && hit && Date.now() - hit.at < TTL) return hit.place;
   const guild = channel.guild;
   const base = baseOf(channel);
-  if (!base) return null;
+  if (!base || !restrictedAudienceOK(base)) return null;
   const isThread = !!channel.isThread?.();
   const privateThread = isThread && channel.type === ChannelType.PrivateThread;
   const forum = isThread && (base.type === ChannelType.GuildForum || base.type === ChannelType.GuildMedia);
   const pub = everyoneCanRead(base) && !privateThread;
   const mtsWide = !pub && !privateThread && mtsCanRead(base);
   const { readers } = await audienceOf(channel);
-  const allowed = allowedSources(guild, { pub, mtsWide, readers });
+  const exec = cfg.execChannelIds.has(base.id);
+  const team = exec || cfg.fdeChannelIds.has(base.id);
+  const allowed = allowedSources(guild, { pub, mtsWide, readers, team, base });
   allowed.add(base.id);
 
   // Named = people given access (or non-admins who can read); admins = Discord admins not explicitly added.
   const explicit = new Set([...(base.permissionOverwrites?.cache?.values() || [])].filter((o) => o.type === 1 && (o.allow.bitfield & P.ViewChannel)).map((o) => o.id));
   const admins = readers.filter((m) => isAdminMember(m) && !explicit.has(m.id));
   const named = readers.filter((m) => !isAdminMember(m) || explicit.has(m.id));
-  const mtsIds = new Set(guild.roles.cache.get(cfg.mtsRoleId)?.members?.map((m) => m.id) || []);
+  const mtsIds = new Set(readers.filter(isEngineer).map((m) => m.id));
   const clubAll = [...guild.channels.cache.values()].filter((c) => isText(c) && isClubChannel(c) && mtsCanRead(c)).map((c) => c.id);
-  const includesMts = !pub && clubAll.every((id) => allowed.has(id));
+  const includesMts = !pub && clubAll.length > 0 && (!cfg.fdeChannelIds.size || (team && clubAll.length === cfg.fdeChannelIds.size)) && clubAll.every((id) => allowed.has(id));
 
   const kind = pub ? 'public' : mtsWide ? 'mts' : 'private';
   const label = isThread ? `${forum ? 'forum post' : privateThread ? 'private thread' : 'thread'} "${channel.name}" in #${base.name}` : `#${base.name}`;
@@ -115,7 +154,7 @@ export async function placeFor(channel, { fresh = false } = {}) {
 
   const place = {
     channelId: channel.id, baseId: base.id, threadId: isThread ? channel.id : null, ownPrivateThreadId: privateThread ? channel.id : null,
-    isThread, privateThread, forum, kind, public: pub, mode: pub ? 'public' : 'mts',
+    isThread, privateThread, forum, kind, exec, team, public: pub, mode: pub ? 'public' : 'mts',
     name: channel.name, baseName: base.name, category, label, topic: base.topic || null,
     readerIds: new Set(readers.map((m) => m.id)), readerCount: readers.length,
     namedReaders: named.map((m) => ({ id: m.id, name: nameOf(m), mts: mtsIds.has(m.id) })),
@@ -154,14 +193,14 @@ function describePlace(p, guild) {
     lines.push('Draw only on public channels, public docs and the open web. Anything from MTS or private channels does not exist here.');
   } else if (p.kind === 'mts') {
     const extra = p.namedReaders.filter((r) => !r.mts);
-    lines.push(`Tier: MTS (the middle of three: public < MTS < exec/private). Audience: the MTS team (every MTS member can read this${extra.length ? `, plus ${list(extra.map((r) => r.name))}` : ''}; admins too). It is NOT public and NOT the exec channel.`);
+    lines.push(`Tier: FDE (formerly MTS, the middle of three: public < FDE < exec). Audience: the MTS team (every MTS member can read this${extra.length ? `, plus ${list(extra.map((r) => r.name))}` : ''}; admins too). It is NOT public and NOT the exec channel.`);
     lines.push('Draw on public channels, the MTS channels and docs shared in them. Private channels (like the exec channel) never come up here, even if you remember them.');
   } else {
     const ppl = p.namedReaders.map((r) => r.name);
     const adm = p.adminReaders.map((r) => r.name);
-    lines.push(`Tier: ${/exec/i.test(p.baseName) ? 'EXEC' : 'PRIVATE'} (the top of three: public < MTS < exec/private; a level above MTS). Audience: only ${list(ppl, 20) || 'nobody besides admins'}${adm.length ? `, plus admins (${list(adm)})` : ''} can read this.${p.privateThread ? '' : ' Regular MTS members cannot see it.'}`);
-    if (/exec/i.test(p.baseName)) lines.push(`#${p.baseName} is the exec board's private channel: club leadership talking logistics, recruiting, partners and who does what. Talk to them as the leadership team.`);
-    lines.push(`Draw on this ${p.privateThread ? 'thread' : 'channel'}${p.includesMts ? ', the MTS channels' : ''}, public channels and docs shared in any of them. What is said here stays here: never repeat it in MTS channels, #general or a post to another channel unless the asker explicitly asks you to send that exact content. A post or reminder you send from here to a lower tier carries only the words they asked for, never extra context from this channel.`);
+    lines.push(`Tier: ${p.exec ? 'EXEC' : 'PRIVATE'} (the top of three: public < MTS < exec/private; a level above MTS). Audience: only ${list(ppl, 20) || 'nobody besides admins'}${adm.length ? `, plus admins (${list(adm)})` : ''} can read this.${p.privateThread ? '' : ' Regular MTS members cannot see it.'}`);
+    if (p.exec) lines.push('Only the verified executive who asked will receive the reply. Discord admins may see the original channel, so never put executive details into a channel message or reminder.');
+    lines.push(`Draw on this ${p.privateThread ? 'thread' : 'channel'}${p.includesMts ? ', the MTS channels' : ''}, public channels and docs shared in any of them. Never transfer private context into another channel, post, search, task, or reminder.`);
   }
   lines.push(`Your own access: you read the channels in the CHANNEL MAP below and every public thread in them. ${p.bot?.manageThreads ? 'You can also see private threads here.' : 'You do NOT see private threads unless someone adds you to one (your role lacks Manage Threads; a server admin can grant it). You are not in "all threads".'} You never see channels you weren't given access to.`);
   if (p.isThread) lines.push(`This is a ${p.privateThread ? 'private ' : ''}thread under #${p.baseName}. A question here is about the thread's topic unless it clearly isn't; the parent channel's recent messages are in the context for background.`);

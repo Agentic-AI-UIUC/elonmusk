@@ -5,6 +5,7 @@ import { fmtTime, localParts, localMidnight, truncate } from './util.js';
 import { modeForChannel, isAdmin } from './access.js';
 import { linkMentions, findMembers } from './roster.js';
 import { baseOf, placeFor } from './place.js';
+import { mayRelay } from './partnerships.js';
 
 // Things the bot DOES (as opposed to looks up): post a message somewhere now, schedule one-time or
 // recurring posts, list and cancel them. Every action is checked against the asker's own Discord
@@ -125,6 +126,7 @@ export async function post_message(args, ctx) {
   if (why) return `Not posted in ${channelLabel(c)}: ${why}.`;
   const { text, ids } = prepareText(truncate(String(args.text || ''), 1800), ctx);
   if (!text) return 'Not posted: empty text.';
+  if (!mayRelay(ctx.place, await placeFor(c, { fresh: true }), args.text, ctx.question)) return 'Not posted: that would move private context. Ask in the destination channel instead.';
   const footer = c.id === ctx.channelId ? '' : `\n-# sent for ${ctx.asker.name}`;
   // Same post twice in one answer is a retry, not a second message.
   const sig = `${c.id}|${text}`;
@@ -217,6 +219,8 @@ export async function create_reminder(args, ctx) {
   }
   const why = await cannotPost(target, ctx);
   if (why) return `Not scheduled in ${channelLabel(target)}: ${why}.`;
+
+  if (!mayRelay(ctx.place, await placeFor(target, { fresh: true }), args.text, ctx.question)) return 'Not scheduled: that would move private context. Ask in the destination channel instead.';
 
   // Schedule
   let rep = null;

@@ -1,4 +1,5 @@
 import { cfg } from './config.js';
+import { permittedTool, privateQuestion, withheld } from './partnerships.js';
 import { chat, layerUse } from './llm-client.js';
 import { lessonsBlock } from './learning.js';
 import { TOOL_SCHEMAS, ADMIN_SCHEMAS, TOOLS, toolStatus } from './tools.js';
@@ -196,6 +197,7 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
   const acted = new Map(); // identical action calls in one answer run once
   const posted = new Map(); // destination -> what the first post there returned
   const trace = [];
+  if (privateQuestion(question, ctx?.place)) return finish(withheld);
   for (let round = 1; round <= max; round++) {
     rounds = round;
     const last = round === max;
@@ -322,7 +324,7 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
       try {
         const a = tc.function?.arguments ? JSON.parse(tc.function.arguments) : {};
         const nm = tc.function?.name;
-        if (!TOOLS[nm] || (mode === 'public' && PUBLIC_BLOCKED.has(nm)) || (ADMIN_NAMES.has(nm) && !adminOk(ctx))) return [tc.id, null];
+        if (!permittedTool(nm, a, ctx) || !TOOLS[nm] || (mode === 'public' && PUBLIC_BLOCKED.has(nm)) || (ADMIN_NAMES.has(nm) && !adminOk(ctx))) return [tc.id, null];
         try { onStatus?.(toolStatus(nm, a)); } catch {}
         return [tc.id, { ok: true, value: await TOOLS[nm](a, ctx) }];
       } catch (e) { return [tc.id, { ok: false, error: e }]; }
@@ -333,6 +335,7 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
       let args = {};
       try {
         args = tc.function?.arguments ? JSON.parse(tc.function.arguments) : {};
+        if (!permittedTool(name, args, ctx)) throw new Error('Private project content cannot be forwarded to that tool.');
         if (!TOOLS[name] || (mode === "public" && PUBLIC_BLOCKED.has(name))) throw new Error(`Unknown tool "${name}"`);
         if (ADMIN_NAMES.has(name) && !adminOk(ctx)) throw new Error('Admin tools are only for operators');
         tools.push(name);

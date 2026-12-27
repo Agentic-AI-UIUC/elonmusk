@@ -7,7 +7,8 @@ import { canAsk, getMember, isAdmin, modeForChannel } from './access.js';
 import { handleQuestion } from './answer.js';
 import { refreshBriefing, getBriefing } from './briefing.js';
 import { COMMANDS } from './command-defs.js';
-import { placeFor } from './place.js';
+import { placeFor, requesterAllowed } from './place.js';
+import { restrictedText } from './partnerships.js';
 import { visibleFacts, tierOf } from './scope.js';
 
 export { COMMANDS };
@@ -93,7 +94,8 @@ async function botCommand(i, { client, indexer }) {
     }
   }
   if (sub === 'briefing-show') {
-    if (modeForChannel(i.channel) !== 'mts') return say(i, 'I only show the briefing in internal (non-public) channels.');
+    const place = await placeFor(i.channel, { fresh: true });
+    if (!place?.includesMts || !requesterAllowed(place, await getMember(client, i.user.id))) return say(i, 'The team briefing is unavailable here.');
     const b = getBriefing();
     if (!b) return say(i, 'No briefing yet.');
     await i.deferReply({ flags: EPH });
@@ -104,6 +106,8 @@ async function botCommand(i, { client, indexer }) {
 async function remind(i, member) {
   const when = i.options.getString('when', true);
   const what = i.options.getString('what', true).trim();
+  const destination = await placeFor(i.channel, { fresh: true });
+  if (!requesterAllowed(destination, member) || restrictedText(what, destination.exec ? null : destination, 'club reminder')) return say(i, 'That reminder cannot be posted here.');
   const due = parseReminderTime(when);
   if (!due) return say(i, `I couldn't read "${when}" as a time. Try "tomorrow 9am" or "in 2 hours".`);
   if (due <= Date.now() + 5000) return say(i, `That time (${fmtTime(due)}) is in the past.`);
@@ -119,7 +123,9 @@ async function remind(i, member) {
 async function fact(i, member, mode) {
   const sub = i.options.getSubcommand();
   if (sub === 'list') {
-    const rows = visibleFacts(await placeFor(i.channel).catch(() => null), mode);
+    const place = await placeFor(i.channel, { fresh: true });
+    if (!requesterAllowed(place, member)) return say(i, 'I could not verify access.');
+    const rows = visibleFacts(place, mode);
     if (!rows.length) return say(i, 'No facts stored.');
     await i.deferReply({ flags: EPH });
     return sayLong(i, rows.map((r) => `- ${r.key}${mode === 'mts' ? ` [${r.scope}]` : ''}: ${r.value}`).join('\n'));
@@ -130,10 +136,12 @@ async function fact(i, member, mode) {
     const value = i.options.getString('value', true).trim();
     // Default scope is the tier of the channel it's set in: a fact set in exec stays in exec.
     const place = await placeFor(i.channel).catch(() => null);
-    const scope = i.options.getString('scope') || (mode === 'public' ? 'public' : tierOf(place));
+    if (!requesterAllowed(place, member)) return say(i, 'I could not verify access.');
+    const scope = i.options.getString('scope') || tierOf(place);
+    if ((place.exec && scope !== 'private') || (place.team && scope === 'public') || (place.privateThread && scope !== 'private')) return say(i, 'This fact must stay in its original audience.');
     q(`INSERT INTO facts (key, value, set_by, updated_at, scope, source_channel_id) VALUES (?,?,?,?,?,?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, set_by = excluded.set_by, updated_at = excluded.updated_at, scope = excluded.scope, source_channel_id = excluded.source_channel_id`)
-      .run(key, value, i.user.id, Date.now(), scope, place?.baseId || i.channelId);
+      .run(key, value, i.user.id, Date.now(), scope, place.privateThread ? i.channelId : place.baseId);
     return say(i, `Saved fact "${key}" (scope ${scope}).`);
   }
   const r = q('DELETE FROM facts WHERE key = ?').run(key);

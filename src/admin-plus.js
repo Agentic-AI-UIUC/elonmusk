@@ -37,7 +37,7 @@ const json = (k, d) => { try { return JSON.parse(getSetting(k) || 'null') ?? d; 
 const dry = (ctx, s) => (ctx.dryRun ? `[dry run] ${s}` : null);
 const linkIds = (s) => String(s || '').match(/channels\/\d+\/(\d+)\/(\d+)/);
 const POWER = [P.Administrator, P.ManageGuild, P.ManageRoles, P.ManageChannels, P.ManageMessages, P.BanMembers, P.KickMembers, P.ModerateMembers, P.ManageThreads, P.MentionEveryone];
-const isPowerRole = (r) => r.id === cfg.mtsRoleId || POWER.some((f) => r.permissions.has(f));
+const isPowerRole = (r) => (cfg.fdeRoleIds.has(r.id) || cfg.execRoleIds.has(r.id)) || POWER.some((f) => r.permissions.has(f));
 
 // "90", "90m", "2h", "3d", "1w", "2 days", "1.5h" -> ms (bare numbers are minutes)
 export function parseDuration(s, defMin = 60) {
@@ -543,7 +543,7 @@ async function postLog(type, build) {
   const ch = await logClient.channels.fetch(cfgL.channel).catch(() => null);
   if (!ch) return;
   const logPlace = await placeFor(ch).catch(() => null);
-  const canShow = (channel) => { const b = baseOf(channel); return !!b && !!logPlace?.allowed?.has(b.id); };
+  const canShow = (channel) => { const b = baseOf(channel); return !!b && !cfg.execChannelIds.has(b.id) && channel.type !== ChannelType.PrivateThread && !!logPlace?.allowed?.has(b.id); };
   const e = await build(canShow);
   if (!e) return;
   await ch.send({ embeds: [e.setTimestamp(new Date())], allowedMentions: { parse: [] } }).catch(() => {});
@@ -1004,7 +1004,7 @@ async function onReaction(reaction) {
   const star = await msg.client.channels.fetch(sb.channel).catch(() => null);
   if (!star) return;
   const sp = await placeFor(star).catch(() => null);
-  if (!sp?.allowed?.has(baseOf(msg.channel)?.id)) return; // never surface a message to people who couldn't read it
+  if (msg.channel.type === ChannelType.PrivateThread || cfg.execChannelIds.has(baseOf(msg.channel)?.id) || !sp?.allowed?.has(baseOf(msg.channel)?.id)) return; // never surface a message to people who couldn't read it
   const count = reaction.count;
   const row = q('SELECT * FROM starboard_posts WHERE message_id = ?').get(msg.id);
   const head = `${sb.emoji} **${count}** <#${msg.channelId}>`;

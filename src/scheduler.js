@@ -6,6 +6,8 @@ import { complete } from './llm-client.js';
 import { audienceChannels, getGuild, modeForChannel } from './access.js';
 import { refreshBriefing, getBriefing, allowedChannelIds, collectBriefingSource } from './briefing.js';
 import { nextFire, describeRepeat } from './actions.js';
+import { placeFor } from './place.js';
+import { restrictedText } from './partnerships.js';
 
 const busy = new Set();
 const startedAt = Date.now();
@@ -24,6 +26,8 @@ function job(name, fn) {
 
 async function sendReminder(client, row) {
   const channel = await client.channels.fetch(row.channel_id);
+  const target = await placeFor(channel, { fresh: true });
+  if (!target || restrictedText(row.text, target.exec ? null : target, 'club reminder')) throw new Error('Reminder audience unavailable');
   let ids = [];
   try { ids = JSON.parse(row.mention_ids || '[]'); } catch {}
   const rep = row.repeat ? JSON.parse(row.repeat) : null;
@@ -58,6 +62,8 @@ async function recoverStuck(client) {
     let found = null;
     try {
       const channel = await client.channels.fetch(row.channel_id);
+  const target = await placeFor(channel, { fresh: true });
+  if (!target || restrictedText(row.text, target.exec ? null : target, 'club reminder')) throw new Error('Reminder audience unavailable');
       const msgs = await channel.messages.fetch({ limit: 50 });
       found = [...msgs.values()].find((m) => m.author.id === client.user.id && m.createdTimestamp >= row.due_at && m.content.includes(`reminder #${row.id} `));
     } catch (e) { console.warn(`[scheduler] recovery fetch failed for reminder ${row.id}: ${e.message}`); }
@@ -161,7 +167,9 @@ export async function buildDigest(client, channel) {
   const guild = getGuild(client);
   const mode = modeForChannel(channel);
   if (!guild || !mode) return null;
-  const allowed = audienceChannels(guild, mode);
+  const place = await placeFor(channel, { fresh: true });
+  if (!place) return null;
+  const allowed = audienceChannels(guild, place.includesMts ? mode : 'public');
   const sinceDay = localParts(new Date(Date.now() - 7 * 86400e3)).ymd;
   const rows = q(`SELECT s.*, c.name, c.is_thread, c.is_private, c.parent_id, p.name AS pname FROM summaries s
                   LEFT JOIN channels c ON c.id = s.channel_id LEFT JOIN channels p ON p.id = c.parent_id

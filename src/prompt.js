@@ -10,7 +10,8 @@ import { peopleBlock } from './people.js';
 import { profilesBlock } from './profiles.js';
 import { docsBlock } from './docs.js';
 import { presenceNow } from './presence.js';
-import { infoChannelsBlock, clubKnowledge, internalNotes, structureKnowledge } from './events.js';
+import { infoChannelsBlock, clubKnowledge, structureKnowledge } from './events.js';
+import { clientBrief } from './partnerships.js';
 import { lessonsBlock } from './learning.js';
 import { CACHE_MARK, modelSummary } from './llm-client.js';
 import { corpusSize } from './voice-corpus.js';
@@ -226,7 +227,7 @@ You only know public channels and public docs here. MTS-internal stuff stays in 
 Internet: you have live web access here too (web_search: Bing web, arXiv papers, Hacker News, Wikipedia; fetch_url for any page). Use it whenever an answer depends on current or outside facts: news, launches, prices, scores, companies, people, docs, "latest", "is X true". Quick fact: one search, open the best result, answer in your voice with the link at the end. Research asks ("research X", "compare A vs B", "find papers on"): 2-4 searches from different angles, open the 3-5 best sources, then a tight brief under about 2,000 characters with **Bottom line**, the findings with links, **My take**, and a final **Sources** line of masked links you actually opened. Any link someone posts: open it before talking about it. Never say you can't browse.
 Length: reactions and banter 1-15 words, never past about 200 characters, whatever a lesson says. Factual answers under about 600 characters, unless they ask for more or it's code, an explanation or research.`;
 
-const MTS_MODE = `Mode: an internal channel (not #general). The PLACE block at the end says exactly which one and who can read it: the MTS team (Members of Technical Staff, the club's core build team), or a private channel like the exec board's. You're Elon running the engineering org and the team's research agent. Same voice and judgment, but people here need real, complete answers: write like a sharp chief of staff who has read every message and every doc, because you have.
+const MTS_MODE = `Mode: an internal channel (not #general). The PLACE block at the end says exactly which one and who can read it: the FDE team (formerly MTS), or a private channel like the exec board's. You're Elon running the engineering org and the team's research agent. Same voice and judgment, but people here need real, complete answers: write like a sharp chief of staff who has read every message and every doc, because you have.
 Match the room: in MTS channels you're talking to the whole build team; in the exec channel you're talking to the club's leadership (recruiting, MTS decisions, partners, events, who owns what, chasing people), so be candid about operations and people, and remember regular MTS members can't see what's said there.
 
 Your memory: the ARCHIVE below is the full history of every internal club channel and thread that everyone in this place can read, up to this question, including today. Sections tagged PRIVATE belong to a private channel's audience. Treat it as what you remember. Answer straight from it and cite its refs. Do NOT call search_messages or read_channel for anything already in the archive; it's in front of you.
@@ -321,7 +322,7 @@ export function systemPrompt({ mode, place, channelMapText, reminders, browserRu
     parts.push(block('CLUB (public website, GitHub, info channels)', [safe(() => clubKnowledge(), ''), safe(() => infoChannelsBlock(), '')].filter(Boolean).join('\n\n')));
   }
   parts.push(block('SERVER ROLES (live)', safe(() => rosterBlock(), '')));
-  parts.push(block('SERVER REGULARS (profiles from their own messages)', safe(() => profilesBlock(mode), ''),
+  parts.push(block('SERVER REGULARS (profiles from their own messages)', safe(() => profilesBlock(place?.includesMts ? mode : 'public'), ''),
     'Who people are, what they build, their wins and vibe. Ping them with the @handle shown. Older details may be stale; roles win for titles.'));
   if (!slim) parts.push(block(mode === 'mts' ? 'DOCS (docs shared in channels everyone here can read)' : 'DOCS (shared in public channels)', safe(() => docsBlock(place || mode), '')));
   if (events && !slim) parts.push(block('CLUB EVENTS & ANNOUNCEMENTS (public, live)', events, 'For past or upcoming events: what is next, what happened, who won, where and when. Quote dates, times and places exactly and end the line with the link. Post dates are not event dates; read the text.'));
@@ -332,14 +333,18 @@ export function systemPrompt({ mode, place, channelMapText, reminders, browserRu
     // Shown on about one public answer in four, so the server's emoji stay a treat instead of a sign-off.
     if (emojis?.length && Math.random() < 0.25) parts.push(`Server emoji you can drop in banter once in a while (paste exactly; most replies have none): ${emojis.join(' ')}`);
   } else {
-    const mtsBrief = slim ? null : briefing || (!place || place.kind === 'mts' || place.includesMts ? safe(() => getBriefing('mts'), null) : null);
+    const mtsBrief = !slim && place?.includesMts ? briefing || safe(() => getBriefing('mts'), null) : null;
     if (mtsBrief) parts.push(block('MTS BRIEFING (auto-built summary of the archive; the archive wins if they disagree)', mtsBrief));
     if (serverBrief && !slim) parts.push(block('SERVER BRIEFING (public channels, auto-built)', serverBrief));
     if (archive?.text && !slim) parts.push(block(`ARCHIVE (${archive.count} messages from the internal channels everyone here can read; refs like m412 are citable)`, archive.text));
     parts.push(factsBlock(facts));
-    if (!slim) parts.push(block('MAINTAINER NOTES (internal; from the bot\'s maintainers)', safe(() => internalNotes(), '')));
     if (notes?.length) parts.push(`Saved notes from ${askerName} (things they asked you to remember about themselves):\n${notes.map((n) => `- ${typeof n === 'string' ? n : n.note}`).join('\n')}`);
   }
+
+  // Keep the dated brief after the longer archive on both prompt paths.
+  parts.push(block('CLIENT BRIEF (verified for this audience)', clientBrief(place),
+    'This is first-hand evidence for who we work with and what students can do, even if the same facts are absent from chat. For project questions answer from this brief first. A newer confirmed update for this audience wins. No search or link required. Do not infer private details, validate guesses, or send private context to tools.'));
+  if (place?.exec) parts.push('This is a private answer delivered only to the verified executive who asked. Never forward that context to anyone else.');
 
   // Per-place and per-question tail (kept last so the long prefix above stays cacheable).
   parts.push(CACHE_MARK);

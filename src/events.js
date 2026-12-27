@@ -34,7 +34,7 @@ export async function eventsBlock(guild, { max = 40 } = {}) {
     const ev = await scheduledEvents(guild);
     parts.push(`Discord Events tab (live):\n${ev || '- nothing scheduled right now'}`);
   } catch {}
-  const ids = announcementChannelIds();
+  const ids = announcementChannelIds().filter((id) => { const c = guild.channels?.cache?.get(id); return c && everyoneCanRead(c); });
   if (ids.length) {
     const ph = ids.map(() => '?').join(',');
     const rows = q(`SELECT id, channel_id, author_name, created_at, content FROM messages WHERE channel_id IN (${ph})
@@ -74,15 +74,6 @@ export function infoChannelsBlock(maxChars = 16000) {
 
 const KDIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'knowledge');
 let clubCache = null;
-// Maintainer notes for internal places only (knowledge/internal-notes.md, gitignored): club-specific
-// pointers that don't belong in a public repo, like which internal doc is the source of truth for tasks.
-let notesCache = null;
-export function internalNotes() {
-  if (notesCache !== null) return notesCache;
-  try { notesCache = fs.readFileSync(path.join(KDIR, 'internal-notes.md'), 'utf8').slice(0, 4000).trim(); } catch { notesCache = ''; }
-  return notesCache;
-}
-
 // knowledge/structure.md: how the club is organized now (board, roles, levels, joining, applications), written from
 // the club's public announcement. Public, so it goes in every place.
 let structureCache = null;

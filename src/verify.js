@@ -109,7 +109,7 @@ export const dryRunNote = (trace = []) => trace.some((t) => /^\[dry run\]/.test(
 // facts) and, from the big ones (archive, briefings, docs, people, regulars), only the lines that share a name, a
 // number, a channel, a ref or a quote with the draft or the question. Everything in it comes from the prompt the
 // writer was given for this audience, so the pack can't hold anything the audience may not read.
-const WHOLE = /^(?:HOW YOU WORK|CLUB STRUCTURE|SERVER ROLES|PLACE|CHANNEL MAP|SCHEDULED REMINDERS|CLUB EVENTS|BROWSER RUNS)/;
+const WHOLE = /^(?:HOW YOU WORK|CLUB STRUCTURE|CLIENT BRIEF|SERVER ROLES|PLACE|CHANNEL MAP|SCHEDULED REMINDERS|CLUB EVENTS|BROWSER RUNS)/;
 const MATCHED = { ARCHIVE: [80, 24000], 'MTS BRIEFING': [25, 6000], 'SERVER BRIEFING': [20, 5000], DOCS: [20, 6000], PEOPLE: [20, 6000], 'SERVER REGULARS': [16, 5000], 'CLUB (': [15, 4000], 'MAINTAINER NOTES': [12, 3000] };
 export function splitBlocks(system) {
   const out = [];

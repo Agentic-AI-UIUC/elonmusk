@@ -42,6 +42,10 @@ export const cfg = {
   appId: process.env.DISCORD_APP_ID,
   guildId: process.env.GUILD_ID,
   mtsRoleId: process.env.MTS_ROLE_ID,
+  fdeRoleIds: list(process.env.FDE_ROLE_IDS || process.env.MTS_ROLE_ID),
+  fdeChannelIds: list(process.env.FDE_CHANNEL_IDS),
+  execRoleIds: list(process.env.EXEC_ROLE_IDS),
+  execChannelIds: list(process.env.EXEC_CHANNEL_IDS),
   adminRoleIds: list(process.env.ADMIN_ROLE_IDS),
   // Who the bot names (never pings) when it lacks a Discord permission, e.g. "Ada or Grace".
   adminContacts: (process.env.ADMIN_CONTACTS || '').trim() || 'a server admin',

@@ -6,7 +6,7 @@ import { makeVisibility, isAdmin } from './access.js';
 import { runAgent } from './agent.js';
 import { systemPrompt } from './prompt.js';
 import { archiveFor, resolveRefs } from './archive.js';
-import { placeFor, channelMap } from './place.js';
+import { placeFor, channelMap, requesterAllowed } from './place.js';
 import { remindersHere } from './actions.js';
 import { browserRunsHere } from './browser.js';
 import { isOperator, operatorNames } from './admin.js';
@@ -27,7 +27,8 @@ export async function dryAnswer({ client, guild, userId, channelId, question, op
   const channel = guild.channels.cache.get(channelId) || await client.channels.fetch(channelId).catch(() => null);
   const asker = { id: member?.id || 'dry-run', name: member?.displayName || 'Dry Run' };
   const place = channel ? await placeFor(channel) : null;
-  const mode = place?.mode || 'public';
+  if (!place || (place.team && !requesterAllowed(place, member))) throw new Error('No verified access to this channel');
+  const mode = place.mode;
   log(`[place] ${place?.label} kind=${place?.kind} readers=${place?.readerCount} includesMts=${place?.includesMts}`);
 
   const facts = visibleFacts(place, mode);
@@ -73,7 +74,7 @@ export async function dryAnswer({ client, guild, userId, channelId, question, op
   ctx.corpus.push(contextText); // as live: fetch_url and the link check accept URLs from the chat and recalled windows
   const r = await runAgent({ mode, question, contextText, images, ctx, system, onStatus: (l) => log(`[status] ${l}`) });
   const links = linkCheck(resolveRefs(r.text, archive?.refs), ctx);
-  const guarded = tierGuard(links.text, place, guild);
+  const guarded = tierGuard(links.text, place, guild, question);
   const linked = linkMentions(guarded.text, { botId: client.user.id, askerId: asker.id, extraIds: pingableIds(mode, channelId), noPing: pingGuard(r.text, guild, noPing) });
   const latency = Date.now() - t0;
   const totals = layerTotals(ctx);

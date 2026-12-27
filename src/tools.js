@@ -167,7 +167,7 @@ async function read_channel(args, ctx) {
   let rows;
   if (args.around) {
     const pivot = q('SELECT * FROM messages WHERE id = ?').get(String(args.around));
-    if (!pivot) return `Message ${args.around} is not in the index.`;
+    if (!pivot || pivot.channel_id !== target.id || !(await ctx.vis.canSeeRow(pivot))) return 'No visible message at that position in this channel.';
     const beforeRows = q('SELECT * FROM messages WHERE channel_id = ? AND created_at < ? ORDER BY created_at DESC LIMIT 12').all(pivot.channel_id, pivot.created_at).reverse();
     const afterRows = q('SELECT * FROM messages WHERE channel_id = ? AND created_at > ? ORDER BY created_at LIMIT 12').all(pivot.channel_id, pivot.created_at);
     rows = [...beforeRows, pivot, ...afterRows];
@@ -177,6 +177,7 @@ async function read_channel(args, ctx) {
     rows = q(`SELECT * FROM messages WHERE channel_id = ? AND created_at >= ? AND created_at < ?
               ORDER BY created_at DESC LIMIT ?`).all(target.id, since, until, limit).reverse();
   }
+  rows = await visibleRows(rows, ctx);
   const header = `#${target.name}${target.is_thread ? ' (thread)' : ''}: ${rows.length} messages${args.since ? ` since ${args.since}` : ''}, oldest first.`;
   const body = rows.map((r) => line(r, { max: 1200 })).join('\n');
 

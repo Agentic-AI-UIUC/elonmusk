@@ -15,7 +15,7 @@ rel="$state/releases/$(date +%Y%m%d-%H%M%S)"
 
 cd "$repo"
 "$node" scripts/check.mjs
-for f in knowledge/people.json knowledge/internal-notes.md; do [ -f "$f" ] || { echo "Missing $f: the bot would forget who people are." >&2; exit 1; }; done
+for f in knowledge/people.json knowledge/internal-notes.md knowledge/exec-notes.md knowledge/context-guards.json; do [ -s "$f" ] || { echo "Missing $f: the bot would forget who people are." >&2; exit 1; }; done
 mkdir -p "$rel/deploy"
 cp -R src knowledge package.json "$rel/"
 cp -R deploy/mac deploy/bot.env "$rel/deploy/"

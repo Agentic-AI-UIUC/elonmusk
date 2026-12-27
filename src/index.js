@@ -234,7 +234,7 @@ client.on(Events.GuildMemberAdd, (m) => { if (ours(m.guild)) applyAutoRoles(m).c
 client.on(Events.GuildMemberUpdate, (o, m) => { if (ours(m.guild) && o.pending && !m.pending) applyAutoRoles(m).catch((e) => console.error('[auto-roles]', e.message)); });
 client.on(Events.GuildMemberRemove, rosterSafe((m) => ours(m.guild) && removeMember(m.id)));
 // Permission changes move who can read what: recompute places on the next question.
-for (const ev of [Events.ChannelUpdate, Events.ChannelCreate, Events.ChannelDelete, Events.GuildMemberUpdate, Events.GuildRoleUpdate, Events.ThreadMembersUpdate]) client.on(ev, () => invalidatePlaces());
+for (const ev of [Events.ChannelUpdate, Events.ChannelCreate, Events.ChannelDelete, Events.GuildMemberUpdate, Events.GuildMemberAdd, Events.GuildMemberRemove, Events.GuildRoleUpdate, Events.GuildRoleCreate, Events.GuildRoleDelete, Events.ThreadMembersUpdate, Events.ThreadUpdate]) client.on(ev, () => invalidatePlaces());
 for (const ev of [Events.GuildRoleCreate, Events.GuildRoleUpdate, Events.GuildRoleDelete]) {
   client.on(ev, rosterSafe((r) => ours(r.guild) && refreshRoles(r.guild)));
 }

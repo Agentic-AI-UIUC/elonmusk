@@ -295,7 +295,7 @@ function channelScope(key) {
   const row = q('SELECT id, parent_id, is_private FROM channels WHERE id = ?').get(key);
   if (!row) return 'private';
   if (row.is_private) return 'private';
-  return row.parent_id && cfg.mtsCategoryIds.has(row.parent_id) ? 'private' : 'public'; // unknown internal channel: assume the narrowest
+  return 'private'; // no live permission evidence
 }
 
 // Every doc link in the server, with where it was first posted and its scope.
@@ -410,6 +410,9 @@ export function docsFor(placeOrMode) {
   return rows.filter((d) => {
     let seen = [];
     try { seen = JSON.parse(d.seen_in || '[]'); } catch {}
+    // Reposting a protected link cannot downgrade the document's original audience.
+    if (seen.some((k) => cfg.execChannelIds.has(k)) && !place?.exec) return false;
+    if (seen.some((k) => cfg.fdeChannelIds.has(k)) && !place?.team) return false;
     if (!seen.length) return placeOrMode === 'public' || place?.public ? d.scope === 'public' : (d.scope === 'public' || d.scope === 'mts') && (!place || place.includesMts);
     return seen.some(okKey);
   });

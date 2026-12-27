@@ -61,7 +61,7 @@ try {
 // copied out of knowledge/internal-notes.md (MTS/exec context).
 const tracked = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
 const PRIVATE = [/(^|\/)\.env$/, /(^|\/)\.env\.(?!example$)/, /^data\//, /\.db(-[a-z]+)?$/, /^deploy\/deploy\.env$/,
-  /^knowledge\/people(\.linkedin)?\.json$/, /^knowledge\/internal-notes\.md$/];
+  /^knowledge\/people(\.linkedin)?\.json$/, /^knowledge\/(internal-notes\.md|exec-notes\.md|context-guards\.json)$/];
 for (const f of tracked) if (PRIVATE.some((re) => re.test(f))) fail(`${f} is private and must not be in git: git rm --cached ${f}`);
 const SECRET_SHAPES = [
   ['a Discord bot token', /\b[MNO][A-Za-z\d_-]{23,27}\.[A-Za-z\d_-]{6}\.[A-Za-z\d_-]{27,40}\b/],
@@ -83,7 +83,7 @@ for (const line of readOr(process.env.CHECK_ENV_FILE || join(root, '.env')).spli
   if (m && /TOKEN|KEY|SECRET|PASSWORD/.test(m[1]) && m[2].length >= 12) localSecrets.push([m[1], m[2]]);
 }
 const exampleNotes = new Set(readOr(join(root, 'knowledge', 'internal-notes.example.md')).split('\n').map((l) => l.trim()));
-const notes = readOr(join(root, 'knowledge', 'internal-notes.md')).split('\n').map((l) => l.trim()).filter((l) => l.length >= 24 && !exampleNotes.has(l));
+const notes = ['internal-notes.md', 'exec-notes.md', 'context-guards.json'].flatMap((f) => readOr(join(root, 'knowledge', f)).split('\n')).map((l) => l.trim()).filter((l) => l.length >= 24 && !exampleNotes.has(l));
 let scanned = 0;
 for (const f of tracked) {
   if (f === 'package-lock.json') continue;
@@ -92,7 +92,7 @@ for (const f of tracked) {
   scanned++;
   for (const [what, re] of SECRET_SHAPES) if (re.test(s)) fail(`${f}: contains what looks like ${what}`);
   for (const [k, v] of localSecrets) if (s.includes(v)) fail(`${f}: contains the value of ${k} from your .env`);
-  for (const l of notes) if (s.includes(l)) fail(`${f}: contains a line from knowledge/internal-notes.md (MTS/exec context)`);
+  for (const l of notes) if (s.includes(l)) fail(`${f}: contains private knowledge`);
 }
 
 if (bad) process.exit(1);

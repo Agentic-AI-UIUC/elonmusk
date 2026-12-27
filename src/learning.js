@@ -231,22 +231,20 @@ async function review(g) {
   const ev = (list) => JSON.stringify((list || []).map((x) => g.refs.find((y) => y.r === x)?.url).filter(Boolean));
   const now = Date.now();
   let added = 0, updated = 0, retired = 0, issues = 0;
-  const allowedIds = new Set([...active, ...portable].map((l) => l.id));
+  // Internal feedback never changes shared lessons, even when a reviewer calls it portable.
+  const allowedIds = new Set(active.map((l) => l.id));
   for (const a of out.add || []) {
     const text = truncate(String(a.text || '').trim(), 400);
     if (text.length < 12) continue;
     // Tone lessons stay in the place that asked for them: on Dec 10 one saved for every place doubled the length of
     // #general banter (16 words on average before, 30 after).
-    const everywhere = a.portable === true && isPortable(text) && String(a.kind || '') !== 'tone';
     q('INSERT INTO bot_lessons (created_at, updated_at, scope, source_channel_id, text, why, evidence, kind, added_by) VALUES (?,?,?,?,?,?,?,?,?)')
-      .run(now, now, everywhere ? 'everywhere' : scope, everywhere ? null : sourceId, text, truncate(String(a.why || ''), 500), ev(a.evidence), String(a.kind || 'other'), 'review');
+      .run(now, now, scope, sourceId, text, truncate(String(a.why || ''), 500), ev(a.evidence), String(a.kind || 'other'), 'review');
     added++;
   }
   for (const u of out.update || []) {
     if (!allowedIds.has(+u.id) || !u.text) continue;
-    const cur = q('SELECT scope FROM bot_lessons WHERE id = ?').get(+u.id);
     const text = truncate(String(u.text).trim(), 400);
-    if (cur?.scope === 'everywhere' && !isPortable(text)) continue; // an update may not pull club content into a public lesson
     q('UPDATE bot_lessons SET text = ?, why = COALESCE(?, why), updated_at = ? WHERE id = ?').run(text, u.why ? truncate(String(u.why), 500) : null, now, +u.id);
     updated++;
   }
@@ -309,7 +307,7 @@ export async function self_review(args, ctx) {
     return [`Lessons active here (${ls.length}):`, ...ls.map((l) => `- #${l.id} [${l.scope}] ${l.text}`),
       `Open code issues visible here (${open.length}):`, ...open.map((f) => `- issue ${f.id} [${f.severity}] ${f.title}`)].join('\n');
   }
-  if (action === 'review') return learnNow(ctx.client);
+  if (action === 'review') { await learnNow(ctx.client); return 'Review finished. Use list for lessons visible here.'; }
   if (action === 'add') {
     const text = truncate(String(args.text || '').trim(), 400);
     if (text.length < 12) return 'Not done: say the lesson as one clear instruction.';

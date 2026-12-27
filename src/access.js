@@ -1,6 +1,6 @@
 import { PermissionFlagsBits as P, ChannelType } from 'discord.js';
 import { cfg } from './config.js';
-import { everyoneCanRead } from './place.js';
+import { everyoneCanRead, isExecutive, isEngineer, mtsCanRead, restrictedAudienceOK } from './place.js';
 
 // Where the bot answers: every channel, thread, forum post and voice-channel chat in the server it can read,
 // wherever it sits. The tier comes from who can read the place (place.js), never from a category list, so new
@@ -29,7 +29,7 @@ export function isAdmin(member) {
 }
 
 export function isMts(member) {
-  return !!member && (member.roles.cache.has(cfg.mtsRoleId) || isAdmin(member));
+  return !!member && (isEngineer(member) || isExecutive(member) || isAdmin(member));
 }
 
 function baseChannel(channel) {
@@ -57,42 +57,22 @@ export function canAsk(mode, member, channel = null) {
   if (!member) return false;
   if (mode === 'public') return true;
   if (mode !== 'mts') return false;
-  if (isMts(member)) return true;
   const base = baseChannel(channel);
+  if (cfg.execChannelIds.has(base?.id) && !isExecutive(member)) return false;
+  if (cfg.fdeChannelIds.has(base?.id) && !isExecutive(member) && !isEngineer(member)) return false;
   try { return !!base?.permissionsFor?.(member)?.has(P.ViewChannel | P.ReadMessageHistory); } catch { return false; }
 }
 
-// Permissions of a hypothetical member holding exactly @everyone + roleIds, in a non-thread channel.
-function audiencePermissions(channel, roleIds) {
-  const guild = channel.guild;
-  let perms = guild.roles.everyone.permissions.bitfield;
-  for (const id of roleIds) perms |= guild.roles.cache.get(id)?.permissions.bitfield ?? 0n;
-  if (perms & P.Administrator) return -1n; // everything
-  const ow = channel.permissionOverwrites?.cache;
-  if (ow) {
-    const ev = ow.get(guild.id);
-    if (ev) perms = (perms & ~ev.deny.bitfield) | ev.allow.bitfield;
-    let allow = 0n, deny = 0n;
-    for (const id of roleIds) { const o = ow.get(id); if (o) { allow |= o.allow.bitfield; deny |= o.deny.bitfield; } }
-    perms = (perms & ~deny) | allow;
-  }
-  return perms;
-}
-
-const has = (perms, flag) => perms === -1n || (perms & flag) === flag;
-const READ = P.ViewChannel | P.ReadMessageHistory;
-
 export function audienceRoles(mode) {
-  return mode === 'mts' ? [cfg.mtsRoleId] : [];
+  return mode === 'mts' ? [...cfg.fdeRoleIds] : [];
 }
 
-// Channel ids (non-thread) readable by the audience of a mode.
+// A shared briefing needs to be readable by EACH FDE level independently, never their union.
 export function audienceChannels(guild, mode) {
-  const roles = audienceRoles(mode);
   const out = new Set();
   for (const c of guild.channels.cache.values()) {
     if (c.isThread() || c.type === ChannelType.GuildCategory) continue;
-    if (has(audiencePermissions(c, roles), READ)) out.add(c.id);
+    if (everyoneCanRead(c) || (mode === 'mts' && mtsCanRead(c) && restrictedAudienceOK(c))) out.add(c.id);
   }
   return out;
 }

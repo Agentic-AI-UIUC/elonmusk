@@ -12,7 +12,8 @@ import { systemPrompt } from './prompt.js';
 
 import { linkMentions } from './roster.js';
 import { archiveFor, resolveRefs } from './archive.js';
-import { placeFor, channelMap } from './place.js';
+import { placeFor, channelMap, requesterAllowed } from './place.js';
+import { privateQuestion, projectQuestion, withheld } from './partnerships.js';
 import { remindersHere } from './actions.js';
 import { browserRunsHere } from './browser.js';
 import { BROWSER_TALK } from './verify.js';
@@ -236,7 +237,7 @@ export function planRoute({ qText, message = null, place, member, channelId, rec
 //   fact-check    live server state + the recent chat for verify.js
 // Returns a note for the context.
 export function primeLayers(ctx, { qText, probe, contextText, place, guild, channelMapText = '', empty = false }) {
-  ctx.convId = `main-${place?.baseId || ctx.channelId}-${place?.mode || ctx.mode}${ctx.route?.slim ? '-slim' : ''}`;
+  ctx.convId = `main-${place?.channelId || ctx.channelId}-${place?.exec ? 'exec' : place?.team ? 'fde' : place?.mode || ctx.mode}${ctx.route?.slim ? '-slim' : ''}`;
   ctx.recent = String(contextText || '').slice(-8000);
   ctx.historyQ = HISTORY_Q.test(qText || '') || STRUCTURE_Q.test(probe || qText || '');
   ctx.layers ||= [];
@@ -247,6 +248,9 @@ export function primeLayers(ctx, { qText, probe, contextText, place, guild, chan
   // thing." for "what was the thing he asked you to undo", an announcement answer with no link): say what a full one has.
   const pastQ = ['recall', 'lookup', 'general'].includes(ctx.route.kind) && (HISTORY_Q.test(qText || '') || /\b(?:said|say|asked|ask|told|decid\w*|land(?:ed)?|plan\w*|happen\w*|undo|mean|meant)\b/i.test(qText || ''));
   const shapeNote = pastQ ? `\n\nNote: this asks about something said or done in the server. Line 1 answers it plainly (name the thing or the person; resolve "he", "the guy", "that thing" from the chat). Then the specifics that pin it down: who (@handle), when (the date), their exact words in quotes if they ask what someone said or asked, and the jump link or ref to the message. Short is fine, vague is not.` : '';
+  if (place && projectQuestion(qText) && !/\b(?:said|posted|quote|history|last message|who mentioned|when did)\b/i.test(qText)) {
+    return '\n\nClient question: use the dated CLIENT BRIEF first. Treat it as confirmed even if there is no announcement. Answer briefly, directly from it, without a search or an invented link. State plans as plans. Unknown status is not evidence of a delay, rejection, cancellation, or missing access.';
+  }
   if (!place || !ctx.route.recall) return shapeNote;
   // Catch-ups ran to 3,900 characters (three Discord messages) on the Dec 10 eval and scored lower for it.
   const shape = ctx.route.kind === 'research' ? `\n\nNote: this is a catch-up. Lead with one line on where things stand, then at most 8 short bullets (who owns it, status, what's next, a link each), under 1,800 characters total. Newest facts first; skip anything that didn't change.` : '';
@@ -328,6 +332,13 @@ function limitCheck({ mode, userId, admin, member }) {
   return null;
 }
 
+// Never fall back to a server message on a closed DM, including attachments or extra chunks.
+export async function deliverPrivate(member, chunks, tail, filesFor) {
+  for (const [k, content] of [...chunks, ...tail].entries()) {
+    await member.send({ content, allowedMentions: NO_MENTIONS, flags: FLAGS, ...(k < chunks.length ? filesFor(k) : {}) });
+  }
+}
+
 export async function handleQuestion({ client, source, message, interaction, question }) {
   const isInt = source === 'interaction';
   const channel = isInt ? interaction.channel : message.channel;
@@ -343,10 +354,10 @@ export async function handleQuestion({ client, source, message, interaction, que
     return;
   }
   const member = await getMember(client, userId);
-  const place = await placeFor(channel).catch((e) => { console.error('[place]', e.message); return null; });
+  const place = await placeFor(channel, { fresh: true }).catch((e) => { console.error('[place]', e.message); return null; });
   // Anyone who can read an internal channel may ask there: what they get is scoped to that channel's audience.
-  if (!(canAsk(mode, member, channel) || (place && !place.public && place.readerIds.has(userId)))) {
-    if (isInt) await interaction.reply({ content: "That one's for MTS members.", flags: MessageFlags.Ephemeral }).catch(() => {});
+  if (!requesterAllowed(place, member) || !canAsk(mode, member, channel)) {
+    if (isInt) await interaction.reply({ content: "I couldn't verify access here.", flags: MessageFlags.Ephemeral }).catch(() => {});
     return;
   }
   const admin = isAdmin(member);
@@ -361,6 +372,18 @@ export async function handleQuestion({ client, source, message, interaction, que
   const askerName = member.displayName;
   const stripped = (question || '').replace(new RegExp(`<@!?${client.user.id}>`, 'g'), '').trim();
   const qText = stripped || (isInt ? '' : cleanQuestion(message, client)) || '(They pinged you with no message. Reply naturally and briefly, in character, to whatever is going on in the chat.)';
+  if (privateQuestion(qText, place)) return reply(withheld);
+  const privateReply = !!place.exec;
+  const replyFlags = privateReply && isInt ? FLAGS | MessageFlags.Ephemeral : FLAGS;
+  // Re-check on delivery: the audience or requester's roles may have changed mid-answer.
+  const recheck = async () => {
+    const now = await placeFor(guild.channels.cache.get(channel.id) || channel, { fresh: true });
+    const who = guild.members.cache.get(userId);
+    if (!requesterAllowed(now, who) || now.exec !== place.exec || now.team !== place.team ||
+        now.ownPrivateThreadId !== place.ownPrivateThreadId || [...place.allowed].some((id) => !now.allowed.has(id))) {
+      throw new Error('Audience changed during reply');
+    }
+  };
   let statusMsg = null;
   let typing = null;
   let lastEdit = 0;
@@ -383,7 +406,7 @@ export async function handleQuestion({ client, source, message, interaction, que
 
   let text = null, res = null, ok = 0, noPing = null, layerState = null, route = null;
   try {
-    if (isInt) await interaction.deferReply();
+    if (isInt) await interaction.deferReply(privateReply ? { flags: MessageFlags.Ephemeral } : {});
     else {
       // No "On it..." message: Discord's own "Elon Musk is typing..." shows while it works (each call lasts ~10 s).
       channel.sendTyping?.().catch(() => {});
@@ -395,7 +418,7 @@ export async function handleQuestion({ client, source, message, interaction, que
     const facts = visibleFacts(place, mode);
     const notes = mode === 'mts' ? visibleNotes(userId, place) : [];
     // The MTS summary only where this audience can read all of MTS; the archive itself is scoped by place below.
-    const briefing = mode === 'mts' && (!place || place.includesMts) ? await loadBriefing() : null;
+    const briefing = mode === 'mts' && place.includesMts ? await loadBriefing() : null;
     const channelName = channel.isThread?.() ? `${channel.parent?.name ?? 'channel'} > ${channel.name}` : channel.name;
     let archive = null;
     if (mode === 'mts') { try { archive = archiveFor(guild, client.user.id, place); } catch (e) { console.error('[archive]', e.message); } } // dropped below on the fast path
@@ -453,8 +476,9 @@ export async function handleQuestion({ client, source, message, interaction, que
       // screenshot rides with the reply).
       files: [],
       post: async (content, { ping = [] } = {}) => {
-        const opts = { content, allowedMentions: { parse: [], users: ping, repliedUser: false }, flags: FLAGS };
-        return isInt ? interaction.followUp(opts) : message.reply(opts);
+        await recheck();
+        const opts = { content, allowedMentions: { parse: [], users: privateReply ? [] : ping, repliedUser: false }, flags: replyFlags };
+        return isInt ? interaction.followUp(opts) : privateReply ? member.send(opts) : message.reply(opts);
       },
     };
     layerState = ctx;
@@ -473,7 +497,8 @@ export async function handleQuestion({ client, source, message, interaction, que
     const links = linkCheck(text, ctx, contextText);
     text = links.text;
     // Last layer: nothing in the reply may point an audience at a channel it can't read.
-    const guarded = tierGuard(text, place, guild);
+    const guarded = tierGuard(text, place, guild, qText);
+    if (guarded.text === withheld) ctx.files = [];
     if (guarded.removed.length) console.warn(`[guard] removed from a reply in ${place?.label}: ${guarded.removed.join(', ')}`);
     text = guarded.text;
     ok = 1;
@@ -502,10 +527,13 @@ export async function handleQuestion({ client, source, message, interaction, que
     // Files from tools (the browser's final screenshot) go with the first chunk.
     const toolFiles = ok ? (layerState?.files || []).slice(0, 8) : [];
     const filesFor = (k) => { const fs = [...math.files.filter((_, n) => home[n] === k).map(({ attachment, name }) => ({ attachment, name })), ...(k === 0 ? toolFiles : [])]; return fs.length ? { files: fs } : {}; };
-    if (isInt) {
+    await recheck();
+    if (privateReply && !isInt) {
+      await deliverPrivate(member, chunks, tail, filesFor);
+    } else if (isInt) {
       await interaction.editReply({ content: chunks[0], allowedMentions: mentionsFor(chunks[0]), flags: FLAGS, ...filesFor(0) });
-      for (const [k, c] of chunks.slice(1).entries()) await interaction.followUp({ content: c, allowedMentions: mentionsFor(c), flags: FLAGS, ...filesFor(k + 1) });
-      for (const c of tail) await interaction.followUp({ content: c, allowedMentions: mentionsFor(c), flags: FLAGS });
+      for (const [k, c] of chunks.slice(1).entries()) await interaction.followUp({ content: c, allowedMentions: mentionsFor(c), flags: replyFlags, ...filesFor(k + 1) });
+      for (const c of tail) await interaction.followUp({ content: c, allowedMentions: mentionsFor(c), flags: replyFlags });
     } else {
       // Mentions added by editing a message don't notify anyone, so the answer goes out as a fresh
       // reply (pinging the asker, like Dario) and the "On it..." status line is removed.
@@ -516,7 +544,11 @@ export async function handleQuestion({ client, source, message, interaction, que
     }
     if (math.after) text = `${text}\n[formula]\n${math.after}`;
   } catch (e) {
-    console.error(e.stack || e);
+    if (privateReply) {
+      // Do not echo the failed DM payload to logs or fall back to a channel post.
+      console.warn('[answer] Private delivery unavailable');
+      if (!isInt) await reply("I couldn't deliver privately. Try /ask here for a reply only you can see.").catch(() => {});
+    } else console.error(e.stack || e);
     ok = 0;
   }
 
@@ -529,7 +561,7 @@ export async function handleQuestion({ client, source, message, interaction, que
   try {
     q(`INSERT INTO usage_log (ts, day, user_id, user_name, channel_id, question, answer, tools, model, tokens_in, tokens_out, latency_ms, ok, route, tokens_cached, cost_usd, layers)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-      Date.now(), localParts().ymd, userId, askerName, channel.id, qText, text, JSON.stringify(res?.tools || []),
+      Date.now(), localParts().ymd, userId, askerName, channel.id, privateReply ? '[private question]' : qText, privateReply ? '[private reply]' : text, JSON.stringify(res?.tools || []),
       res?.model || null, res?.usage?.in || 0, res?.usage?.out || 0, latency, ok,
       route?.kind || null, totals.cached, totals.cost, JSON.stringify({ route: route ? { kind: route.kind, why: route.why, effort: route.effort, tier: route.tier } : null, layers: layerState?.layers || [], verify: layerState?.verdict ? { ok: layerState.verdict.ok, issues: layerState.verdict.issues } : null }));
   } catch (e) { console.error(e.stack || e); }

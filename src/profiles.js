@@ -27,12 +27,13 @@ function channelScopes() {
   for (const c of rows) {
     const base = c.is_thread ? (byId.get(c.parent_id) || c) : c;
     const live = g?.channels?.cache?.get(base.id);
+    if (cfg.execChannelIds.has(base.id) || c.is_private) { out.set(c.id, 'private'); continue; }
     if (live) {
       out.set(c.id, c.is_private ? 'private' : everyoneCanRead(live) ? 'public' : mtsCanRead(live) ? 'mts' : 'private');
       continue;
     }
     if (g) { out.set(c.id, 'private'); continue; } // deleted or unreadable channel
-    let s = 'public';
+    let s = 'private';
     if (cfg.mtsChannelIds?.has?.(base.id) || (base.parent_id && cfg.mtsCategoryIds.has(base.parent_id))) s = 'mts';
     else if (base.is_private || c.is_private) s = 'private';
     out.set(c.id, s);
