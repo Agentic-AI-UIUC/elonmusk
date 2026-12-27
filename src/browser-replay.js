@@ -30,6 +30,23 @@ export function timeline(frames, start, end, { still = 900 } = {}) {
   return { shots, marks, seconds: Math.round((at + HOLD) * 10) / 10, speed: Math.max(1, Math.round((end - start) / 100 / at) / 10) };
 }
 
+// A page that only blinks (an ad, a counter) sends frames that look the same. Those are dropped, so the wait gets cut.
+export async function distinct(frames) {
+  let sharp;
+  try { ({ default: sharp } = await import('sharp')); } catch { return frames; }
+  const keep = [];
+  let before = null;
+  for (const [i, f] of frames.entries()) {
+    const px = await sharp(f.file).resize(64, 40, { fit: 'fill' }).greyscale().raw().toBuffer().catch(() => null);
+    let moved = Infinity;
+    if (px && before) { let n = 0; for (let k = 0; k < px.length; k++) if (Math.abs(px[k] - before[k]) > 14) n++; moved = n; }
+    if (moved < 12 && i < frames.length - 1) continue; // under half a percent of the picture
+    before = px || before;
+    keep.push(f);
+  }
+  return keep;
+}
+
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`).replace(/[^\P{C}\t]/gu, ' ');
 const clock = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 export function captionSvg({ text, elapsed, speed, done }) {
@@ -60,7 +77,7 @@ async function captions(shots, steps, { start, end, speed, dir }) {
 const list = (rows) => `ffconcat version 1.0\n${rows.map(([f, d]) => `file '${f.replaceAll("'", "'\\''")}'\nduration ${d.toFixed(4)}`).join('\n')}\nfile '${rows.at(-1)[0].replaceAll("'", "'\\''")}'\n`;
 
 export async function buildReplay({ frames, steps, start, end, dir, ffmpeg = 'ffmpeg' }) {
-  const t = timeline(frames, start, end);
+  const t = timeline(await distinct(frames), start, end);
   if (!t) return null;
   const bars = await captions(t.shots, steps, { start, end, speed: t.speed, dir });
   await writeFile(path.join(dir, 'frames.txt'), list(t.shots.map((s) => [s.file, s.dur])));

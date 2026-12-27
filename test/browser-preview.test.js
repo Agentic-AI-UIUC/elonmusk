@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os';
 import { mkdtemp, readdir, stat } from 'node:fs/promises';
 import { imageSize, openPreviewBrowser, previewRequesterAllowed } from '../src/browser-preview.js';
 import { CHECK_HOST, openPublicProxy } from '../src/browser-local-network.js';
-import { LOGIN_WALL, actsAsAccount, hasSignin, inPrivateArea, loadSignin, markSignedOut, refreshSignin, saveSignin, signinList, siteRoot } from '../src/browser-signins.js';
+import { LOGIN_WALL, SETUP_PAGE, actsAsAccount, hasSignin, inPrivateArea, loadSignin, markSignedOut, refreshSignin, saveSignin, signinList, siteRoot } from '../src/browser-signins.js';
 import { captionSvg, timeline } from '../src/browser-replay.js';
 import { startLive } from '../src/browser-live.js';
+import { _test as browserTest } from '../src/browser.js';
 import { makeToken, readToken } from '../src/live-link.js';
 import { isBrowserAsk } from '../src/router.js';
 import { pointsToPixels } from '../src/browser-local-driver.js';
@@ -177,4 +178,42 @@ test('the chat message carries the link, then the replay video', async () => {
   assert.equal(edits.at(-1).files[0].name,'elon-replay.mp4');
   await w.replay(true,'23s',null);
   assert.equal(edits.at(-1).files,undefined);
+});
+
+// A page that moves where the test says, for the rules around the bot's own accounts.
+function fakePage(route) {
+  let url='about:blank'; const visits=[];
+  const page={visits,isClosed:()=>false,url:()=>url,goto:async(u)=>{visits.push(u);url=route(u,visits.length)??u;},goBack:async()=>{url='https://www.linkedin.com/feed/';},title:async()=>'T',waitForLoadState:async()=>{},waitForTimeout:async()=>{},
+    leavePrivate:async()=>false,signsBackIn:async(gone)=>{url='https://www.linkedin.com/feed/';return gone(url);},readAll:async()=>({text:`text of ${url}`,url,title:'T'})};
+  const run=Object.assign(new browserTest.Run('sid-12345','k'),{preview:true,local:true,canPost:false,page,browser:{isConnected:()=>true},context:{signedIn:['linkedin.com'],cookies:async()=>[]}});
+  return {page,run};
+}
+test('one read call covers several pages and keeps their text as evidence', async () => {
+  const {page,run}=fakePage(()=>undefined);
+  const out=await browserTest.act(run,'read',{urls:['example.com/a','https://example.com/b']},{});
+  assert.deepEqual(page.visits,['https://example.com/a','https://example.com/b']);
+  assert.match(out,/=== T \(https:\/\/example.com\/a\)\ntext of https:\/\/example.com\/a/);
+  assert.equal(run.evidence.length,2);
+  await browserTest.act(run,'read',{urls:['https://example.com/b/']},{});
+  assert.equal(page.visits.length,2); // already on it
+  await assert.rejects(browserTest.act(run,'read',{urls:['http://192.168.1.1/']},{}));
+});
+test('LinkedIn signing itself back in goes on to the page that was asked for', async () => {
+  const want='https://www.linkedin.com/in/someone/details/education/';
+  const {page,run}=fakePage((u,n)=>(n===1?'https://www.linkedin.com/login/?session_redirect=x':undefined));
+  const out=await browserTest.act(run,'read',{urls:[want]},{});
+  assert.equal(page.url(),want);
+  assert.match(out,/text of/);
+  assert.deepEqual(run.context.signedIn,['linkedin.com']);
+});
+test("the account's own setup screens are skipped, never filled in", async () => {
+  assert.equal(SETUP_PAGE.test('https://www.linkedin.com/onboarding/start/profile-edit/new/'),true);
+  assert.equal(SETUP_PAGE.test('https://www.linkedin.com/in/someone/'),false);
+  const setup='https://www.linkedin.com/onboarding/start/profile-location/new/';
+  const {page,run}=fakePage((u,n)=>(n===1?setup:undefined));
+  await browserTest.act(run,'goto',{url:'https://www.linkedin.com/in/someone/'},{});
+  assert.equal(page.url(),setup);
+  assert.match(await browserTest.act(run,'click',{ref:'e2'},{}),/owner's to fill in/);
+  await browserTest.ownAccount(run,page);
+  assert.equal(page.url(),'https://www.linkedin.com/in/someone/');
 });

@@ -33,6 +33,7 @@ The VM has no internet or LAN of its own. Preview's proxy points at a port forwa
 - The Discord message has a link to the live page and a picture of the window that updates. When the run ends, the same link plays it back sped up, and the video is attached to the message too. The answer gets a final screenshot of the whole window.
 - Frames are taken in the VM (`preview-window stream`) and sent out by the bot. Each one is held until the page passed the privacy check before and after it: no password, card or code field, no address with a token, no inbox, notifications or settings of the bot's own accounts.
 - An orange ring marks each click.
+- To read, the driver uses `read`: several pages in one call, each scrolled top to bottom, with all their text back at once. The same LinkedIn profile took 18 model turns of scrolling before it and 4 after, with more of the profile read.
 - `BROWSER_FFMPEG` builds the video. Without it the page keeps the steps and the last screen.
 - One browser job runs at a time and the rest wait. `BROWSER_PREVIEW_ACCESS=owner` limits the browser to the owner.
 - `BROWSER_LOG_STEPS=full` logs every step, for debugging only.
@@ -42,7 +43,9 @@ The VM has no internet or LAN of its own. Preview's proxy points at a port forwa
 `http://127.0.0.1:17643/` on the Mac lists LinkedIn, X, Reddit, Instagram and any other site you add. **Sign in** opens the login page in the bot's Safari; click the window and type or paste. It saves by itself once the site has a signed-in cookie (other sites: press **Save sign-in**). `http://127.0.0.1:17643/#linkedin.com` goes straight to one.
 
 - Only the site's cookies are kept, one private file per site in `signins/`. Passwords go from your keyboard to the page and nowhere else.
-- Every later session starts signed in, and rotated cookies are saved back. When a site shows its login page to a saved sign-in, the list says so and the bot tells people it needs you.
+- Every later session starts signed in, and rotated cookies are saved back. LinkedIn sometimes drops a session and shows "We're signing you in": the bot waits there a few seconds and carries on. When a site shows its login page to a saved sign-in, the list says so and the bot tells people it needs you.
+- The site's own account setup screens are yours to fill in. The bot skips them.
+- A sign-in window nobody touches for a minute closes when someone needs the browser, and after six minutes anyway.
 - Anyone in the server can have it read with that account. Connecting, following, posting, messaging and the like are blocked in code unless a server operator asked. Messages, notifications and settings are off limits to everyone.
 - Use an account that belongs to a real person who is fine with that. LinkedIn doesn't allow made-up members.
 

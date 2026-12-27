@@ -94,6 +94,10 @@ export function inPrivateArea(url, signedIn = []) {
 }
 export const LOGIN_WALL = /\/(?:authwall|login|uas\/login|signin|accounts\/login|i\/flow\/login)(?:[/?#]|$)/i;
 
+// The site's own "finish setting up your account" screens. They are the owner's to fill in, and going to the page by its
+// address gets past them (Dec 26: a run answered LinkedIn's location and student questions for the account).
+export const SETUP_PAGE = /\/(?:onboarding|get-started)(?:\/|$|\?)/i;
+
 // Things that act as the account. Reading is for everyone, these are for server operators.
 const ACTS = /^\s*(?:invite\b.*\bto connect|connect|follow|unfollow|message|send|inmail|post|start a post|like|unlike|react|comment|reply|repost|retweet|quote|share|endorse|recommend|accept|ignore|withdraw|remove connection|easy apply|apply|join|leave|subscribe|upvote|downvote|vote|report|block|sign out|log ?out|save changes|delete|edit profile|add (?:section|profile))\b/i;
 export const actsAsAccount = (label) => ACTS.test(String(label || '').replace(/^["“]|["”]$/g, ''));

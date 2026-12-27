@@ -197,17 +197,24 @@ export async function openPreviewBrowser(config) {
 export async function closePreviewFilter() { const f = filter; filter = null; (await f?.catch(() => null))?.close(); }
 const stopPreview = (vm) => guestRun(vm, ['/bin/sh', '-c', "pkill -f '[S]afari Technology Preview.app/Contents/MacOS'; sleep 0.6; pkill -9 -f '[S]afari Technology Preview.app/Contents/MacOS'; true"]);
 
+// Sites with long pages (LinkedIn) skip drawing what is off screen, and Safari then gives an empty innerText for it: fall
+// back to the text itself.
+const TEXT=`
+const tx=(e)=>{const t=e.innerText;if(t&&t.trim())return t;const o=[],w=document.createTreeWalker(e,4);let n;while((n=w.nextNode())&&o.length<400)if(!/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(n.parentElement?.tagName||''))o.push(n.data);return o.join(' ');};
+`;
+// Each element is listed once: Safari refuses an answer that holds the same element twice ("cyclic structures"), which
+// left the driver without a tree on LinkedIn's feed (Dec 26).
 // This script is fixed application code. The model gets short text and element handles, never script execution.
 // It walks open shadow roots too: Reddit and other component-built sites keep nearly everything inside them.
-const TREE = `
-const lines=[], elements=[], MAX=900, MAXREF=450;
+const TREE = `${TEXT}
+const lines=[], elements=[], seen=new Map(), MAX=900, MAXREF=450;
 const sq=(s,n)=>String(s||'').replace(/\\s+/g,' ').trim().slice(0,n);
 const SKIP=new Set(['script','style','noscript','template','head','meta','link','svg','path']);
 const ROLES=new Set(['button','checkbox','radio','tab','menuitem','menuitemcheckbox','menuitemradio','listbox','option','switch','combobox','textbox','searchbox','slider','spinbutton','link','gridcell','treeitem']);
 const shown=(el)=>el.checkVisibility?el.checkVisibility({visibilityProperty:true,contentVisibilityAuto:false}):el.getClientRects().length>0;
 // Tiles, grid cells and draggable things also get their center on the screenshot, so nothing has to be aimed by eye.
 const spot=(el,name)=>{if(name.length>3&&!el.draggable&&el.getAttribute('role')!=='gridcell'||el.tagName==='A'||el.tagName==='IMG')return '';const r=el.getBoundingClientRect(),x=Math.round(r.x+r.width/2),y=Math.round(r.y+r.height/2);return x>0&&y>0&&x<innerWidth&&y<innerHeight?' @'+x+','+y:'';};
-const add=(role,name,el,extra)=>{extra=(el?spot(el,name||''):'')+(extra||'');const ref=el&&elements.length<MAXREF?' [ref=e'+(elements.push(el))+']':'';lines.push('- '+role+(name?' '+JSON.stringify(name):'')+ref+(extra||''));};
+const add=(role,name,el,extra)=>{extra=(el?spot(el,name||''):'')+(extra||'');let k=el&&seen.get(el);if(el&&!k&&elements.length<MAXREF){k=elements.push(el);seen.set(el,k);}const ref=k?' [ref=e'+k+']':'';lines.push('- '+role+(name?' '+JSON.stringify(name):'')+ref+(extra||''));};
 const inline=(el)=>{for(const c of el.children){const t=c.tagName.toLowerCase();if(SKIP.has(t))continue;if(c.shadowRoot||!['b','strong','em','i','span','small','code','time','sup','sub','mark','u','s','br','abbr','q','cite','kbd','wbr'].includes(t)||c.getAttribute('role')||c.onclick||!inline(c))return false;}return true;};
 let done=null;
 function visit(el,ptr){
@@ -236,7 +243,7 @@ function visit(el,ptr){
   const pointer=getComputedStyle(el).cursor==='pointer';
   const act=el.getAttribute('draggable')==='true'&&tag!=='a'&&tag!=='img'||tag==='a'&&el.hasAttribute('href')||tag==='button'||tag==='summary'||tag==='input'||ROLES.has(role)||pointer&&!ptr&&box.width>4&&box.height>4&&(inline(el)||el.onclick||el.hasAttribute('tabindex'));
   if(act){
-    const name=sq(label||el.value&&tag==='input'&&el.value||el.innerText||el.querySelector('img[alt]')?.alt||el.title||el.textContent,320);
+    const name=sq(label||el.value&&tag==='input'&&el.value||tx(el).trim()||el.querySelector('img[alt]')?.alt||el.title||el.textContent,320);
     let href='';if(tag==='a'){try{const u=new URL(el.href);href=' -> '+(u.origin===location.origin?u.pathname+u.search:u.href).slice(0,110);}catch{}}
     add(role||(tag==='a'?'link':tag==='input'?(type==='checkbox'||type==='radio'?type:'button'):tag==='button'||tag==='summary'?'button':el.getAttribute('draggable')==='true'?'draggable':'clickable'),name,el,href+state);
     if(tag==='a'||tag==='button'||tag==='input'||tag==='summary')return;
@@ -245,10 +252,10 @@ function visit(el,ptr){
     return;
   }
   const h=tag.match(/^h([1-6])$/);
-  if(h||role==='heading'){const t=sq(el.innerText,320);if(t)lines.push('- heading '+JSON.stringify(t)+(h?' [level='+h[1]+']':''));if(el.querySelector('a[href],button'))for(const c of el.children)visit(c,ptr);return;}
+  if(h||role==='heading'){const t=sq(tx(el),320);if(t)lines.push('- heading '+JSON.stringify(t)+(h?' [level='+h[1]+']':''));if(el.querySelector('a[href],button'))for(const c of el.children)visit(c,ptr);return;}
   if(tag==='img'){const t=sq(el.alt,200);if(t&&box.width>24)lines.push('- image '+JSON.stringify(t));return;}
-  if(tag==='tr'&&!el.querySelector('a[href],button,input,select,textarea')){const t=Array.from(el.cells).map(c=>sq(c.innerText,160)).join(' | ');if(t.replace(/[ |]/g,''))lines.push('- row '+JSON.stringify(t));return;}
-  if(!el.shadowRoot&&inline(el)){const t=sq(el.innerText,700);if(t)lines.push('- text '+JSON.stringify(t));return;}
+  if(tag==='tr'&&!el.querySelector('a[href],button,input,select,textarea')){const t=Array.from(el.cells).map(c=>sq(tx(c),160)).join(' | ');if(t.replace(/[ |]/g,''))lines.push('- row '+JSON.stringify(t));return;}
+  if(!el.shadowRoot&&inline(el)){const t=sq(tx(el),700);if(t)lines.push('- text '+JSON.stringify(t));return;}
   const own=sq(Array.from(el.childNodes).filter(x=>x.nodeType===3).map(x=>x.data).join(' '),400);
   if(own)lines.push('- text '+JSON.stringify(own));
   for(const c of el.shadowRoot?.children||[])visit(c,ptr||pointer);
@@ -271,13 +278,48 @@ setTimeout(()=>d.remove(),830);`;
 // does anyone watching. A page that was still showing them counts as private until the next look.
 const HIDE_INBOX=`
 let hid=false;
-if(/(^|\\.)linkedin\\.com$/.test(location.hostname)&&!window.__noInbox&&document.adoptedStyleSheets){
-  const css=new CSSStyleSheet();css.replaceSync('#msg-overlay,.msg-overlay-container,[class*="msg-overlay-list-bubble"],[class*="msg-overlay-conversation-bubble"]{display:none!important}');
-  hid=!!document.querySelector('#msg-overlay,.msg-overlay-container');
-  document.adoptedStyleSheets=[...document.adoptedStyleSheets,css];window.__noInbox=true;
+if(/(^|\\.)linkedin\\.com$/.test(location.hostname)&&document.adoptedStyleSheets){
+  // The corner sits in the page on some pages and inside a component (#interop-outlet) on others.
+  const roots=[document,document.querySelector('#interop-outlet')?.shadowRoot].filter(Boolean), box='#msg-overlay,.msg-overlay-container,aside[class*="msg-overlay"],[class*="msg-overlay-list-bubble"],[class*="msg-overlay-conversation-bubble"]';
+  for(const r of roots)if(!r.__noInbox){
+    const css=new CSSStyleSheet();css.replaceSync(box+'{display:none!important}');
+    r.adoptedStyleSheets=[...r.adoptedStyleSheets,css];r.__noInbox=true;
+    hid=hid||!!r.querySelector(box);
+  }
+  // "Confirm your email" names the account's address.
+  for(const a of document.querySelectorAll('a'))if(/request a new confirmation|confirm your email/i.test(a.innerText||'')&&!a.__off){let e=a;while(e.parentElement&&e.parentElement.getBoundingClientRect().height<90)e=e.parentElement;e.style.setProperty('display','none','important');a.__off=true;hid=true;}
 }
 `;
 
+// The page as reading text: headings, paragraphs, list items and link addresses in order, no menus or side columns.
+const READ=`${TEXT}
+const out=[], MAX=60000;let size=0;
+const sq=(s)=>String(s||'').replace(/\\u200b/g,'').replace(/[^\\S\\n]+/g,' ').replace(/ ?\\n[\\n ]*/g,'\\n').trim();
+const SKIP=new Set(['script','style','noscript','template','svg','nav','aside','iframe','button','select','textarea','input','video','audio','canvas','dialog']);
+const shown=(el)=>el.checkVisibility?el.checkVisibility({visibilityProperty:true,contentVisibilityAuto:false}):el.getClientRects().length>0;
+const put=(t)=>{t=sq(t);if(!t||size>MAX||t===out.at(-1)||out.length&&out.at(-1).endsWith(t)&&t.length>12)return;out.push(t);size+=t.length;};
+const flat=(el)=>{for(const c of el.children){if(c.shadowRoot)return false;const d=getComputedStyle(c).display;if(d!=='inline'&&d!=='inline-block'&&d!=='contents'&&d!=='none'||!flat(c))return false;}return true;};
+function walk(el){
+  const tag=el.tagName.toLowerCase();
+  if(SKIP.has(tag)||el.getAttribute('aria-hidden')==='true'||['navigation','complementary','banner','contentinfo','dialog'].includes(el.getAttribute('role'))||(tag==='header'||tag==='footer')&&!el.closest('main,article,section'))return;
+  if(!shown(el)&&getComputedStyle(el).display!=='contents')return;
+  const h=tag.match(/^h([1-6])$/);
+  if(h){put('#'.repeat(Number(h[1]))+' '+sq(tx(el)).replace(/\\n/g,' '));return;}
+  if(tag==='img'){const a=sq(el.alt);if(a.length>25)put('[image: '+a.slice(0,300)+']');return;}
+  if(tag==='tr'){put(Array.from(el.cells).map(c=>sq(tx(c))).join(' | '));return;}
+  if(!el.shadowRoot&&flat(el)){const t=sq(tx(el));if(t){const a=tag==='a'?el:el.children.length===1&&el.firstElementChild.tagName==='A'?el.firstElementChild:null;let u='';if(a?.href&&t.length>3){try{const x=new URL(a.href);u=x.href===location.href||/^#/.test(a.getAttribute('href'))?'':' <'+(x.origin+x.pathname+(x.origin===location.origin?'':x.search)).slice(0,160)+'>';}catch{}}put((tag==='li'?'- ':'')+t+u);}return;}
+  for(const n of el.childNodes){if(n.nodeType===3)put(n.data);else if(n.nodeType===1)walk(n);}
+  if(el.shadowRoot)for(const c of el.shadowRoot.children)walk(c);
+}
+const root=document.querySelector('main,[role=main]')||document.body;
+if(root)walk(root);
+if(size<400&&root!==document.body){out.length=0;size=0;walk(document.body);}
+return {text:out.join('\\n'),url:location.href,title:document.title};`;
+const SCROLL=`
+const s=[document.scrollingElement,...document.querySelectorAll('main,[role=main],body>div,body>div>div,body>div>div>div')].filter(e=>e&&e.scrollHeight>e.clientHeight+120&&(e===document.scrollingElement||/auto|scroll/.test(getComputedStyle(e).overflowY))).sort((a,b)=>b.scrollHeight-a.scrollHeight)[0];
+if(!s)return [0,0,0];
+if(arguments[0]==='top')s.scrollTo({top:0});else s.scrollBy({top:Math.round((s.clientHeight||innerHeight)*0.8),behavior:'smooth'});
+return [Math.round(s.scrollTop),s.scrollHeight,s.clientHeight];`;
 const DROP=`
 const [x1,y1,x2,y2]=arguments, src=document.elementFromPoint(x1,y1)?.closest('[draggable=true]'), dst=document.elementFromPoint(x2,y2);
 if(!src||!dst||src===dst)return 'none';
@@ -407,6 +449,24 @@ async function openFresh(config) {
       };
     };
     return {handle,mouse,keyboard,locator,isClosed:()=>!connected||!pages.has(handle),url:()=>info.url,viewportSize:()=>({width:info.width,height:info.height}),
+      // Top to bottom like a person reading, which also makes the page load what it holds back, then all of its text.
+      readAll:async({screens=14}={})=>{
+        await js(HIDE_INBOX).catch(()=>{});
+        let last=-1;
+        for(let i=0;i<screens;i++){
+          const [top,full,seen]=await js(SCROLL,['down']);
+          if(!full)break;
+          await delay(420);
+          if(top+seen>=full-30&&top===last)break;
+          last=top;
+        }
+        await delay(250);
+        await js(HIDE_INBOX).catch(()=>{});
+        const r=await js(READ);
+        await js(SCROLL,['top']).catch(()=>{});
+        await update();
+        return r;
+      },
       title:async()=>{await update();return info.title;},
       mayShare:async()=>{
         const data=await js(`${HIDE_INBOX}return {url:location.href,hid,sensitive:Array.from(document.querySelectorAll('input[type=password],input[autocomplete="one-time-code"],input[autocomplete^="cc-"]')).some(e=>e.getClientRects().length&&getComputedStyle(e).visibility==='visible')};`);
@@ -427,6 +487,13 @@ async function openFresh(config) {
       },
       // What a click at this point would press, for the rule on acting as the bot's account.
       labelAt:(x,y)=>js('const e=document.elementFromPoint(arguments[0],arguments[1])?.closest("a,button,[role=button],[role=menuitem],input,summary");return e?(e.getAttribute("aria-label")||e.value||e.innerText||e.title||"").replace(/\\s+/g," ").trim().slice(0,160):"";',[Math.round(x),Math.round(y)]).catch(()=>''),
+      // LinkedIn's keep-me-signed-in page signs the account back in after a few seconds, if nobody leaves it.
+      signsBackIn:async(gone,ms=12000)=>{
+        const says=await js('return document.body?document.body.innerText.slice(0,600):"";').catch(()=>'');
+        if(!/signing you in|you.ll be signed in/i.test(says))return false;
+        for(const end=Date.now()+ms;Date.now()<end;){await delay(600);await update().catch(()=>{});if(gone(info.url)){await delay(700);await update();return true;}}
+        return false;
+      },
       goBack:async()=>{await command('/back','POST',{},20000);await update();},
       waitForLoadState:()=>update(),waitForTimeout:(ms)=>delay(ms),
       bringToFront:()=>ordered(()=>activate(handle)),

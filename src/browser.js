@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { localBrowserKey, openLocalBrowser } from './browser-local.js';
 import { publicTarget } from './browser-local-network.js';
 import { closePreviewFilter, keepPreviewWarm, stopPreviewVm, openPreviewBrowser, previewRequesterAllowed, imageSize } from './browser-preview.js';
-import { LOGIN_WALL, SIGNIN_SITES, actsAsAccount, forgetSignin, hasSignin, inPrivateArea, markSignedOut, saveSignin, signinList, siteName, siteRoot } from './browser-signins.js';
+import { LOGIN_WALL, SETUP_PAGE, SIGNIN_SITES, actsAsAccount, forgetSignin, hasSignin, inPrivateArea, markSignedOut, refreshSignin, saveSignin, signinList, siteName, siteRoot } from './browser-signins.js';
 import { liveShareReady, startLive } from './browser-live.js';
 import { publicAddress, startPreviewShare } from './browser-preview-share.js';
 import { aim, aimReady, localDriverCall, localVision, localVisionReady } from './browser-local-driver.js';
@@ -281,15 +281,26 @@ async function livePage(run) {
 // means the saved sign-in ran out.
 const hostOf = (url) => { try { return siteRoot(new URL(url).hostname); } catch { return ''; } };
 async function ownAccount(run, page) {
-  const url = page.url(), site = hostOf(url);
-  if (LOGIN_WALL.test(url) && SIGNIN_SITES[site]) run.walled = site;
-  if (!run.context.signedIn?.includes(site)) return;
+  let url = page.url();
+  const site = hostOf(url);
+  if (!run.context.signedIn?.includes(site)) { if (LOGIN_WALL.test(url) && SIGNIN_SITES[site]) run.walled = site; return; }
+  if (LOGIN_WALL.test(url) && (run.backIn = (run.backIn || 0) + 1) <= 3 && await page.signsBackIn((u) => !LOGIN_WALL.test(u)).catch(() => false)) {
+    await run.context.cookies().then((c) => refreshSignin(cfg.browser.previewSignins, page.url(), c)).catch(() => {});
+    console.log(`[browser] ${site} signed itself back in`);
+    if (run.wanted && hostOf(run.wanted) === site && !page.url().startsWith(run.wanted.replace(/\/$/, ''))) await page.goto(run.wanted).catch(() => {});
+    url = page.url();
+  }
   if (LOGIN_WALL.test(url) || /\/checkpoint\//.test(url)) {
     run.context.signedIn = run.context.signedIn.filter((x) => x !== site);
     run.walled = site;
     await markSignedOut(cfg.browser.previewSignins, site);
     run.notice = `The bot's saved ${siteName(site)} sign-in no longer works and the Mac's owner has to sign in again. Don't try to log in. Finish with what you can find elsewhere and say the ${siteName(site)} sign-in expired.`;
     console.warn(`[browser] the saved ${site} sign-in was refused`);
+    return;
+  }
+  if (SETUP_PAGE.test(url)) {
+    if (run.wanted && run.skipped !== run.wanted) { run.skipped = run.wanted; await page.goto(run.wanted).catch(() => {}); }
+    if (SETUP_PAGE.test(page.url())) run.notice = `This is ${siteName(site)} asking the bot's account to finish its own setup. Leave it alone (that is the owner's to fill in) and open the page you need by its address.`;
     return;
   }
   if (!inPrivateArea(url, run.context.signedIn)) return;
@@ -299,8 +310,10 @@ async function ownAccount(run, page) {
 }
 const borrowed = (run) => run.preview && !run.canPost && run.context.signedIn?.includes(hostOf(run.page?.url?.()));
 const REFUSED = (run, label) => `Not done: "${truncate(label, 60)}" would act as the bot's own ${siteName(hostOf(run.page.url()))} account, and only a server operator can ask for that. Reading and searching are fine.`;
+const SETUP_REFUSED = "Not done: this screen sets up the bot's own account, and that is the owner's to fill in. Open the page you need by its address.";
 function refusedRef(run, refs) {
   if (!borrowed(run)) return '';
+  if (SETUP_PAGE.test(run.page.url())) return SETUP_REFUSED;
   for (const ref of refs) {
     const r = String(ref || '').match(/e\d+/)?.[0];
     const line = r && String(run.fullSnap || '').split('\n').find((l) => l.includes(`[ref=${r}]`));
@@ -394,9 +407,36 @@ async function act(run, name, a, ctx) {
       if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = `https://${url}`;
       if (!/^https?:\/\//i.test(url)) return 'Only http(s) URLs.';
       if (run.local) publicTarget(url);
+      run.wanted = url;
       const r = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
       await settle(page, 900);
       return `Opened ${page.url()}${r && r.status() >= 400 ? ` (HTTP ${r.status()})` : ''}.`;
+    }
+    case 'read': {
+      const urls = (Array.isArray(a.urls) ? a.urls : []).map((u) => String(u || '').trim()).filter(Boolean).slice(0, 8).map((u) => (/^[a-z][a-z0-9+.-]*:/i.test(u) ? u : `https://${u}`));
+      for (const u of urls) publicTarget(u);
+      const out = [];
+      let room = READ_ALL;
+      for (const u of urls.length ? urls : [null]) {
+        if (room < 500) { out.push(`(no room left for ${u}: read it in another call)`); continue; }
+        try {
+          if (u) {
+            step(run, `Reading ${truncate(u.replace(/^https?:\/\/(www\.)?/, ''), 90)}`);
+            run.wanted = u;
+            const same = (x) => x.replace(/[?#].*$/, '').replace(/\/$/, '');
+            if (same(page.url()) !== same(u) || /[?#]/.test(u)) { await page.goto(u); await settle(page, 500); } // already there
+          }
+          await page.leavePrivate();
+          await ownAccount(run, page);
+          if (run.notice) { out.push(`=== ${u || page.url()}\n${run.notice}`); run.notice = ''; continue; }
+          const r = await page.readAll();
+          const text = r.text.slice(0, Math.min(READ_ONE, room));
+          room -= text.length;
+          run.evidence.push({ url: r.url, title: r.title, text: r.text.slice(0, 40_000) });
+          out.push(`=== ${r.title || 'Untitled'} (${publicAddress(r.url)})\n${text || '(no text on this page: look at the screenshot)'}${r.text.length > text.length ? `\n[cut: ${text.length} of ${r.text.length} characters]` : ''}`);
+        } catch (e) { out.push(`=== ${u || page.url()}\nCould not read it: ${failLine(e)}`); }
+      }
+      return out.join('\n\n');
     }
     case 'click': {
       const before = page.url();
@@ -528,7 +568,8 @@ async function act(run, name, a, ctx) {
   }
 }
 
-const CHANGES_PAGE = new Set(['goto', 'click', 'click_many', 'drag', 'back', 'tab', 'press', 'ask_human']);
+const READ_ONE = 26_000, READ_ALL = 60_000; // characters, per page and per call
+const CHANGES_PAGE = new Set(['goto', 'read', 'click', 'click_many', 'drag', 'back', 'tab', 'press', 'ask_human']);
 
 async function localHandoff(run, reason, ctx) {
   const b = cfg.browser;
@@ -680,6 +721,7 @@ const str = (d) => ({ type: 'string', description: d });
 const SAY = { say: str('Shown to people watching live: what you are doing, first person, under 12 words ("Opening the RSVP form").') };
 const PAGE_TOOLS = [
   ['goto', 'Open a URL in the current tab.', { url: str('Full URL.') }, ['url']],
+  ['read', 'Read whole pages in one go. It opens each URL, scrolls it top to bottom and returns all of its text with links, so one call covers what would take many turns of scrolling. Leave urls out to read the page you are on. The text stays with you: no need to note it.', { urls: { type: 'array', items: { type: 'string' }, description: 'Full URLs, up to 8, in the order to read them.' } }],
   ['click', 'Click an element by its ref from the latest page tree (more reliable than pixel clicks on normal pages).', { ref: str('e.g. e12'), double: { type: 'boolean' } }, ['ref']],
   ['type', 'Type into a field by ref (replaces what is there unless append is true). submit presses Enter after. For canvas apps or keyboard-driven games use the computer tool instead.', { ref: str('e.g. e12'), text: str('Text to type.'), submit: { type: 'boolean' }, append: { type: 'boolean' } }, ['ref', 'text']],
   ['fill', 'Fill many fields in one go (a whole form, every empty cell of a puzzle grid). Each entry replaces what that field holds.', { fields: { type: 'array', items: { type: 'object', properties: { ref: { type: 'string' }, text: { type: 'string' } }, required: ['ref', 'text'] } } }, ['fields']],
@@ -700,7 +742,7 @@ const PAGE_TOOLS = [
 }));
 function driverTools(run) {
   const d = displaySize(run);
-  return [{ type: 'computer_20251124', name: 'computer', display_width_px: d.w, display_height_px: d.h, enable_zoom: true }, ...PAGE_TOOLS];
+  return [{ type: 'computer_20251124', name: 'computer', display_width_px: d.w, display_height_px: d.h, enable_zoom: true }, ...(run?.preview ? PAGE_TOOLS : PAGE_TOOLS.filter((t) => t.name !== 'read'))];
 }
 
 function driverPrompt({ asker, place, startUrl, goal, run }) {
@@ -728,7 +770,8 @@ Working well:
 - Puzzles and games: read the state carefully from the screenshot (zoom if it's small), reason it out, act, check the result next turn. Keep going until it is actually solved or over. Think it through privately, then act: never write a long analysis as your reply. Enter each answer as soon as you are sure of it; what the game accepts (letters that lock in, a hint) narrows the rest.
 - You only see the current page. Before leaving a page, note every fact you'll report, copied exactly. Never report a fact from memory.
 - When you work out something non-obvious about a site (where a button lives, the flow that works, a daily limit, a trap), call remember so future runs know it.
-${run?.preview ? `- ${run.context?.signedIn?.includes('linkedin.com') ? 'LinkedIn is signed in: open profiles, companies and posts directly by URL, scroll through the whole profile (experience, education, projects; "Show all" opens the full lists) and note the facts. ' : ''}Try other sites without an account first. Reddit (use www.reddit.com, old.reddit.com wants a login), X profiles and posts, Instagram profiles and LinkedIn's games and public pages open signed out: close the sign-up popup and carry on. If a page is behind a login wall, look for the same public information elsewhere (a search engine, the official site) before calling it blocked, and say which source you used.
+${run?.preview ? `- To get information off a page, use read, not scrolling: a profile, an article, a list, search results. Put every page you already know you need in one call. Scroll and click only for what needs hands or eyes (a form, a game, a picture, a menu). When the task is to find something out, call done as soon as you have it: whichever page you are on is a fine last screen.
+- ${run.context?.signedIn?.includes('linkedin.com') ? 'LinkedIn is signed in: go straight to profiles, companies and posts by URL. One read of a profile (/in/name/) gives headline, about, experience, education and projects. Read /in/name/details/experience/ (or education, projects, skills) only for a section that was cut short and matters to the task. Few page loads: the account is new. ' : ''}Try other sites without an account first. Reddit (use www.reddit.com, old.reddit.com wants a login), X profiles and posts, Instagram profiles and LinkedIn's games and public pages open signed out: close the sign-up popup and carry on. If a page is behind a login wall, look for the same public information elsewhere (a search engine, the official site) before calling it blocked, and say which source you used.
 - On a site signed in with the bot's own account, its messages, notifications and settings are off limits${run?.canPost ? '' : '. Read and search with it freely, but do not post, comment, vote, message, follow or change settings from it: only a server operator can ask for that'}.` : '- This browser keeps cookies and logins, so a site may already be signed in. Check before asking for anything.'}
 - Long jobs (many pages, comparisons, collecting a list): plan the pages first, note each result as you get it, and keep count of what's left. Finish every item asked for or say exactly which are missing.
 - A login, CAPTCHA you can't pass, or a code sent to someone: ask_human with one sentence. Never make up passwords, emails, phone numbers or personal details; use only what the task gives you. No payments or purchases unless the task says so explicitly (you have no card).
@@ -796,7 +839,7 @@ async function computerAct(run, a) {
       const [x, y] = pt(a.coordinate || run.mouse || [d.w / 2, d.h / 2]);
       const button = a.action === 'right_click' ? 'right' : a.action === 'middle_click' ? 'middle' : 'left';
       const clickCount = a.action === 'double_click' ? 2 : a.action === 'triple_click' ? 3 : 1;
-      if (borrowed(run)) { const label = await page.labelAt(x, y); if (actsAsAccount(label)) return REFUSED(run, label); }
+      if (borrowed(run)) { if (SETUP_PAGE.test(page.url())) return SETUP_REFUSED; const label = await page.labelAt(x, y); if (actsAsAccount(label)) return REFUSED(run, label); }
       const before = page.url();
       await withMods(() => page.mouse.click(x, y, { button, clickCount, delay: 30 }));
       run.mouse = a.coordinate || run.mouse;
@@ -965,6 +1008,13 @@ async function drive(run, { goal, startUrl, ctx, taskId }) {
     msgs.push({ role: 'assistant', content: blocks.length ? blocks : [{ type: 'text', text: '(nothing)' }] });
     const uses = blocks.filter((x) => x.type === 'tool_use');
     const thought = blocks.filter((x) => x.type === 'text').map((x) => x.text).join(' ').trim();
+    // A full report written out instead of handed to done is the report: asking for it again cost 11 s (Dec 26). Only
+    // after it has seen something, and it goes through the same check.
+    if (!uses.length && run.local && n > 1 && r.raw?.stop_reason !== 'max_tokens' && thought.length > 350) {
+      const report = { type: 'tool_use', id: `written-${n}`, name: 'done', input: { success: !NOT_NOW.test(thought), summary: thought } };
+      uses.push(report);
+      msgs.at(-1).content = [report];
+    }
     // Dec 17: on the Strands grid it wrote "Let me do a systematic analysis" out loud every turn, ran into the
     // output limit before acting, and started over, 9 turns running. A cut-off turn is told so, and how to get out.
     if (!uses.length && r.raw?.stop_reason === 'max_tokens') {
@@ -1268,6 +1318,9 @@ export async function browser_task(args, ctx) {
     if (run && (args?.fresh || run.closed)) { await closeRun(run, 'fresh start'); run = null; }
   }
   const reused = !!run;
+  // A sign-in window nobody has touched for a minute gives way.
+  const desk = runs.get('signin');
+  if (desk && Date.now() - desk.signin.touchedAt > 60_000) { desk.stopSignin?.(); await closeRun(desk, 'someone needs the browser'); }
   // Preview has one automation slot. A second request waits its turn instead of bouncing.
   if (!run && preview) {
     const until = Date.now() + b.queueMin * 60_000;
@@ -1414,7 +1467,7 @@ async function openSignin(target) {
     run = await openRun('signin');
   } finally { localOpening.delete('signin'); }
   const until = Date.now() + 20 * 60_000;
-  Object.assign(run, { busy: true, privateScreen: true, handoffUntil: until, signin: { site: site || hostOf(url), saved: false } });
+  Object.assign(run, { busy: true, privateScreen: true, handoffUntil: until, signin: { site: site || hostOf(url), saved: false, touchedAt: Date.now() } });
   Object.assign(run.state, { status: 'waiting', goal: `Sign in to ${siteName(site || hostOf(url))}` });
   const store = async (force) => {
     const page = await livePage(run);
@@ -1428,7 +1481,7 @@ async function openSignin(target) {
   };
   run.saveSignin = () => store(true);
   const timer = setInterval(() => {
-    if (run.closed || Date.now() > until) { run.stopSignin(); closeRun(run, 'sign-in window closed'); return; }
+    if (run.closed || Date.now() > until || Date.now() - run.signin.touchedAt > 6 * 60_000) { run.stopSignin(); closeRun(run, 'sign-in window closed'); return; }
     if (run.checking || run.signin.saved) return;
     run.checking = true;
     store(false).then((ok) => { if (ok) { run.stopSignin(); setTimeout(() => closeRun(run, 'signed in'), 2500); } }).catch(() => {}).finally(() => { run.checking = false; });
@@ -1446,4 +1499,4 @@ setSigninDesk({
   cancel: async (run) => { run.stopSignin?.(); await closeRun(run, 'sign-in canceled'); },
 });
 
-export const _test = { ownAccount, refusedRef, borrowed, PAGE_TOOLS, driverTools, driverPrompt, displaySize, seedNotes, driverRequest, forModel, obsBlocks, computerAct, remember, siteNotes, capCheck, placeKey, Run, act, wrapUp, MAIN, runs };
+export const _test = { READ_ONE, ownAccount, refusedRef, borrowed, PAGE_TOOLS, driverTools, driverPrompt, displaySize, seedNotes, driverRequest, forModel, obsBlocks, computerAct, remember, siteNotes, capCheck, placeKey, Run, act, wrapUp, MAIN, runs };

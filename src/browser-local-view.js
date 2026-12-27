@@ -100,6 +100,7 @@ export async function startLocalView(port) {
         run.viewerInputBusy = true;
         try {
           const a = await body(req);
+          if (run.signin) run.signin.touchedAt = Date.now();
           if (Date.now() >= run.handoffUntil || run.state.status !== 'waiting') throw Error('handoff expired');
           if (run.signin && a.action === 'save') { const site = await desk.save(run); if (!site) { send(res, 409, { error: 'It does not look signed in yet.' }); return; } } else if (run.signin && a.action === 'cancel') await desk.cancel(run);
           else if (a.action === 'handback') run.finishHandoff?.(true);
