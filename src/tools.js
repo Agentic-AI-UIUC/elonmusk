@@ -341,7 +341,7 @@ function urlAllowed(url, ctx) {
 }
 
 // ---------- web (MTS only) ----------
-// Keyless search from AWS: Bing's HTML results (DuckDuckGo/Google block datacenter IPs), arXiv for
+// Keyless search: DuckDuckGo's HTML results (it turns datacenter addresses like AWS away, so Bing is next), arXiv for
 // papers, Hacker News for tech discussion, Wikipedia for background. Results go into ctx.corpus,
 // which is what lets fetch_url open them afterwards.
 const UA_WEB = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36';
@@ -375,6 +375,40 @@ async function bingSearch(query, n, recency) {
     if (out.length >= n) break;
   }
   return out;
+}
+
+export function parseDuck(html, n) {
+  const out = [];
+  for (const b of String(html).split(/<div class="result results_links/).slice(1)) {
+    if (/^[^>]*result--ad/.test(b)) continue;
+    const h = b.match(/<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/);
+    if (!h) continue;
+    let url = h[1].replace(/&amp;/g, '&');
+    try { const u = new URL(url, 'https://duckduckgo.com'); url = u.searchParams.get('uddg') || u.href; } catch { continue; }
+    if (!/^https?:/.test(url) || /(^|\.)duckduckgo\.com$/.test(new URL(url).hostname) || out.some((o) => o.url === url)) continue;
+    out.push({ title: ent(h[2]), url, snippet: truncate(ent(b.match(/class="result__snippet"[^>]*>([\s\S]*?)<\/a>/)?.[1] || ''), 320) });
+    if (out.length >= n) break;
+  }
+  return out;
+}
+// DuckDuckGo turns away the old Chrome version in UA_WEB (HTTP 202, no results). Keep this one current.
+const UA_DUCK = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Safari/605.1.15';
+async function duckSearch(query, n, recency) {
+  const df = { day: 'd', week: 'w', month: 'm' }[recency];
+  const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}&kl=us-en${df ? `&df=${df}` : ''}`, {
+    headers: { 'User-Agent': UA_DUCK, 'Accept-Language': 'en-US,en;q=0.9' }, signal: AbortSignal.timeout(9000),
+  }).catch(() => null);
+  return res?.status === 200 ? parseDuck(await res.text(), n) : [];
+}
+// Bing answers scripts it distrusts with results for one stray word (Dec 26: "Q-NEXT Argonne National Laboratory" came
+// back as Wikipedia's page on the letter Q). A list that hardly mentions what was asked is no result.
+const FILLER = /^(?:the|and|for|with|from|that|this|what|who|how|why|are|was|does|site|com|org|www|http|https|latest|news|best|about|near)$/;
+export function onTopic(query, rows) {
+  const words = [...new Set(String(query).toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter((w) => w.length > 2 && !FILLER.test(w)))];
+  if (words.length < 2) return true;
+  const need = Math.max(2, Math.ceil(words.length / 3));
+  const good = rows.filter((r) => { const t = `${r.title} ${r.url} ${r.snippet}`.toLowerCase(); return words.filter((w) => t.includes(w)).length >= need; });
+  return good.length >= Math.max(1, rows.length / 3);
 }
 
 async function web_search(args) {
@@ -411,9 +445,10 @@ async function web_search(args) {
     const rows = (j?.query?.search || []).map((r, i) => `${i + 1}. ${r.title}: ${truncate(ent(r.snippet), 220)}\n   https://en.wikipedia.org/wiki/${encodeURIComponent(r.title.replace(/ /g, '_'))}`);
     return rows.length ? fmt('Wikipedia', rows) : `Nothing on Wikipedia for "${query}".`;
   }
-  let rows = await bingSearch(query, n, args.recency);
+  let rows = await duckSearch(query, n, args.recency);
+  if (!rows.length) { rows = await bingSearch(query, n, args.recency); if (!onTopic(query, rows)) rows = []; }
   if (!rows.length) {
-    // Bing hiccup: fall back to Wikipedia + HN so the answer still has sources.
+    // Both out: fall back to Wikipedia + HN so the answer still has sources.
     const [w, h] = await Promise.all([web_search({ ...args, source: 'wikipedia', limit: 4 }), web_search({ ...args, source: 'hackernews', limit: 4 })]);
     return `Web search was unavailable; closest sources:\n\n${w}\n\n${h}`;
   }
@@ -604,7 +639,7 @@ export const TOOL_SCHEMAS = [
   fn('github_search', `Search issues/PRs (default), repos, or code in ${cfg.githubOrg}.`, {
     query: str('Search words.'), type: { type: 'string', enum: ['issues', 'repos', 'code'] },
   }, ['query']),
-  fn('web_search', 'Search the internet. source=web (Bing; default) for anything outside the server: news, companies, people, products, docs, prices, how-tos. source=papers for arXiv research papers, hackernews for tech news and discussion, wikipedia for background. Then fetch_url the best results; for research, search several angles and open 3-5 sources.', {
+  fn('web_search', 'Search the internet. source=web (default) for anything outside the server: news, companies, people, products, docs, prices, how-tos. source=papers for arXiv research papers, hackernews for tech news and discussion, wikipedia for background. Then fetch_url the best results; for research, search several angles and open 3-5 sources.', {
     query: str('Search query, phrased like you would type it into a search engine.'),
     source: { type: 'string', enum: ['web', 'papers', 'hackernews', 'wikipedia'], description: 'Default web.' },
     recency: { type: 'string', enum: ['day', 'week', 'month'], description: 'Only recent results (use for news, "latest", "this week").' },
@@ -618,7 +653,7 @@ export const TOOL_SCHEMAS = [
     query: str('Keywords.'), limit: { type: 'integer', description: 'Max passages, default 8.' },
   }, ['query']),
   fn('browser_task', `Your own computer: ${cfg.browser.backend === 'safari-preview' ? 'Safari Technology Preview on a Mac' : cfg.browser.backend === 'local' ? 'a browser on a Mac' : 'a real Chrome browser on AWS'}, driven by you (it sees the screen, clicks, types, drags and reads pages). Use it for anything that needs clicking, typing or looking at a page: Reddit, X, LinkedIn, Instagram and other sites that turn a plain fetch away, sign-ups, RSVPs and registrations, forms, dashboards and account pages, multi-step flows across sites, playing or solving puzzles and games (Krillion, Wordle, anything), comparing things across pages, or a screenshot of a site. It posts a live link people can watch, and a screenshot of the final screen is attached to your reply automatically. Takes 30 seconds to 20 minutes. ${cfg.browser.backend === 'agentcore' ? 'The computer stays on for hours between asks with its tabs, cookies and logins, and it' : 'The browser stays open for a while between asks from the same person in the same channel, and it'} remembers what it learned about each site, so a follow-up ("now click submit", "play again", "go back and check X") continues where it left off. When a site needs a login, CAPTCHA or code only a person has, ${cfg.browser.backend === 'agentcore' ? 'it sends the asker a take-over link and waits' : 'only the owner of the Mac can take over, never by sending a password in chat'}. For reading one page or a quick fact, fetch_url and web_search are faster.`, {
-    goal: str('The whole task in plain words, self-contained: what to do, on which site, every detail from the chat it needs (names, dates, choices, text to enter, strategy, what counts as done) and what to report back. It can\'t see this chat. Name the site exactly as the asker did; never add alternative or guessed domains ("X or Y").'),
+    goal: str('The whole task in plain words, self-contained: what to do, on which site, every detail from the chat it needs (names, dates, choices, text to enter, strategy, what counts as done) and what to report back. Ask for what the answer needs, never "everything on the page": each extra item is more pages and more waiting. It can\'t see this chat. Name the site exactly as the asker did; never add alternative or guessed domains ("X or Y").'),
     start_url: str('Optional: the exact page to start on, only when the asker gave it or it is the official site you are sure of (Krillion is https://krillion.io). Never a guessed or look-alike domain; leave it out if unsure and name the site in the goal.'),
     fresh: { type: 'boolean', description: 'Restart the computer\'s browser session (rarely needed: logins and cookies survive, open tabs don\'t).' },
   }, ['goal']),

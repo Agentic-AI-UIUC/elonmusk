@@ -10,6 +10,7 @@ import { LOGIN_WALL, SETUP_PAGE, actsAsAccount, hasSignin, inPrivateArea, loadSi
 import { captionSvg, timeline } from '../src/browser-replay.js';
 import { startLive } from '../src/browser-live.js';
 import { _test as browserTest } from '../src/browser.js';
+import { onTopic, parseDuck } from '../src/tools.js';
 import { makeToken, readToken } from '../src/live-link.js';
 import { isBrowserAsk } from '../src/router.js';
 import { pointsToPixels } from '../src/browser-local-driver.js';
@@ -216,4 +217,12 @@ test("the account's own setup screens are skipped, never filled in", async () =>
   assert.match(await browserTest.act(run,'click',{ref:'e2'},{}),/owner's to fill in/);
   await browserTest.ownAccount(run,page);
   assert.equal(page.url(),'https://www.linkedin.com/in/someone/');
+});
+test('search results: ads are skipped, links are unwrapped, and a list about something else is thrown out', () => {
+  const html='<div class="result results_links results_links_deep result--ad "><a rel="nofollow" class="result__a" href="https://ad.example/">Ad</a></div><div class="result results_links results_links_deep web-result "><h2><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fq%2Dnext.org%2F&amp;rut=1">Q-<b>NEXT</b></a></h2><a class="result__snippet" href="x">A quantum center led by <b>Argonne</b></a></div>';
+  assert.deepEqual(parseDuck(html,5),[{title:'Q- NEXT',url:'https://q-next.org/',snippet:'A quantum center led by Argonne'}]);
+  const row=(title,url,snippet='')=>({title,url,snippet});
+  assert.equal(onTopic('Q-NEXT Argonne National Laboratory quantum',[row('Q - Wikipedia','https://en.wikipedia.org/wiki/Q','the seventeenth letter'),row('Shop Q','https://shopq.com')]),false);
+  assert.equal(onTopic('Q-NEXT Argonne National Laboratory quantum',[row('Q-NEXT','https://q-next.org','Argonne quantum center'),row('Q - Wikipedia','https://en.wikipedia.org/wiki/Q')]),true);
+  assert.equal(onTopic('stripe',[row('Stripe','https://stripe.com')]),true);
 });
