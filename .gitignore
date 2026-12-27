@@ -22,3 +22,6 @@ knowledge/internal-notes.md
 .DS_Store
 ._*
 *.log
+
+# wrangler scratch
+.wrangler/

@@ -1,4 +1,7 @@
 // All settings come from environment variables. See .env.example.
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
 const list = (v) => new Set((v || '').split(',').map((s) => s.trim()).filter(Boolean));
 const num = (v, d) => (v === undefined || v === '' ? d : Number(v));
 
@@ -78,6 +81,8 @@ export const cfg = {
   bulk: model('BULK', { model: 'anthropic.claude-sonnet-4-6', label: 'Claude Sonnet 4.6', maxTokens: 16000, timeoutMs: 150000, contextTokens: 1_000_000, rpm: 10 }),
   // The browser driver needs Claude (computer-use tool). When main and bulk are not Claude it uses this one.
   browserLlm: model('BROWSER_LLM', { model: 'anthropic.claude-sonnet-4-6', label: 'Claude Sonnet 4.6', maxTokens: 16000, timeoutMs: 150000, contextTokens: 1_000_000, rpm: 10 }),
+  // Vision models the browser driver may fall back to on the same endpoint, best first.
+  browserBackupModel: process.env.BROWSER_BACKUP_MODEL ? { model: process.env.BROWSER_BACKUP_MODEL, label: process.env.BROWSER_BACKUP_MODEL, baseURL: (process.env.BROWSER_BACKUP_BASE_URL || '').trim(), apiKey: (process.env.LLM_API_KEY || '').trim(), vision: true, maxTokens: 6000, timeoutMs: 90_000, contextTokens: 200_000 } : null,
   fallback: model('FALLBACK', { model: 'anthropic.claude-haiku-4-5-20251001-v1:0', label: 'Claude Haiku 4.5', maxTokens: 8000, timeoutMs: 60000, contextTokens: 200_000, rpm: 10, effort: false, thinking: false }),
   // Test hook: send Bedrock calls to this URL instead of AWS (test/fallback.test.js).
   llmEndpoint: (process.env.LLM_ENDPOINT || '').trim(),
@@ -133,6 +138,24 @@ export const cfg = {
   // AgentCore browser (a custom one, with recording); BROWSER_PROFILE_ID keeps cookies and logins between runs.
   browser: {
     enabled: process.env.BROWSER_ENABLED !== 'false',
+    backend: ['local', 'safari-preview'].includes(process.env.BROWSER_BACKEND) ? process.env.BROWSER_BACKEND : 'agentcore',
+    localRoot: (process.env.BROWSER_LOCAL_ROOT || '').trim(),
+    previewDriver: (process.env.BROWSER_PREVIEW_DRIVER || '').trim(),
+    previewWindowTool: (process.env.BROWSER_PREVIEW_WINDOW_TOOL || '').trim(),
+    // The headless macOS VM Preview runs in: an SSH config file, the VM's name there, and the capture tool inside it.
+    // previewVmTool starts it. previewVmIdleMin 0 keeps it on all day with Safari open and waiting; any other number shuts
+    // it down after that many quiet minutes.
+    previewVmTool: (process.env.BROWSER_PREVIEW_VM_TOOL || '').trim(),
+    previewVmIdleMin: num(process.env.BROWSER_PREVIEW_VM_IDLE_MIN, 5),
+    previewVmSsh: (process.env.BROWSER_PREVIEW_VM_SSH || '').trim(),
+    previewVm: (process.env.BROWSER_PREVIEW_VM || 'elon-browser').trim(),
+    previewVmWindowTool: (process.env.BROWSER_PREVIEW_VM_WINDOW_TOOL || '/usr/local/bin/preview-window').trim(),
+    previewAccess: process.env.BROWSER_PREVIEW_ACCESS === 'owner' ? 'owner' : 'everyone',
+    previewProxyPort: num(process.env.BROWSER_PREVIEW_PROXY_PORT, 17645),
+    queueMin: num(process.env.BROWSER_QUEUE_MIN, 6),
+    previewSignins: (process.env.BROWSER_PREVIEW_SIGNINS || '').trim(),
+    localViewPort: num(process.env.BROWSER_LOCAL_VIEW_PORT, 0),
+    localOwnerId: (process.env.BROWSER_LOCAL_OWNER_ID || '').trim(),
     region: process.env.BROWSER_REGION || process.env.AWS_REGION || 'us-east-2',
     browserId: (process.env.BROWSER_ID || '').trim(),
     profileId: (process.env.BROWSER_PROFILE_ID || '').trim(),
@@ -157,6 +180,13 @@ export const cfg = {
     // Puzzles and dense pages can take the model a couple of minutes to think through.
     modelTimeoutMs: num(process.env.BROWSER_MODEL_TIMEOUT_MS, 180_000),
     fps: num(process.env.BROWSER_LIVE_FPS, 3),
+    // The public page for Preview runs (deploy/live-worker): live while it works, a sped-up replay after. The secret signs
+    // its links and is the same on the Worker. Without ffmpeg the page keeps the steps and the last screen, no video.
+    shareUrl: (process.env.LIVE_SHARE_URL || '').trim(),
+    shareSecret: (process.env.LIVE_SHARE_SECRET || '').trim(),
+    shareDir: (process.env.BROWSER_LIVE_DIR || '').trim() || path.join(tmpdir(), 'elon-live'),
+    ffmpeg: (process.env.BROWSER_FFMPEG || '').trim(),
+    liveFps: num(process.env.BROWSER_WINDOW_FPS, 5),
     // The live page: the viewer Lambda's URL, the HMAC key for its links (secret, from SSM) and the bucket the
     // frames go to (fetch-secrets.sh works it out from the account id).
     liveBase: (process.env.LIVE_VIEW_URL || '').trim(),

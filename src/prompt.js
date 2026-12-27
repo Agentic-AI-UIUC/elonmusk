@@ -1,5 +1,6 @@
 import { notionWritable } from './notion.js';
 import { browserReady } from './browser.js';
+import { signinList } from './browser-signins.js';
 import { nowString, fmtTime } from './util.js';
 import { cfg } from './config.js';
 import { rosterBlock, roleNamesFor } from './roster.js';
@@ -13,6 +14,11 @@ import { infoChannelsBlock, clubKnowledge, internalNotes, structureKnowledge } f
 import { lessonsBlock } from './learning.js';
 import { CACHE_MARK, modelSummary } from './llm-client.js';
 import { corpusSize } from './voice-corpus.js';
+
+const COMPUTER_LINE = (m) => (cfg.browser.backend === 'safari-preview'
+  ? `- Your computer: Safari Technology Preview on a Mac, driven by ${m.main}. It sees the screen, clicks, types, drags and reads the page, in its own window. Everyone's requests share it one at a time. It is on around the clock. A session starts clean and stays open a while for follow-ups from the same person. It reaches public websites only, not the Mac's files or network. It keeps notes on each site it learns. ${cfg.browser.shareUrl ? 'Every run gets a link anyone can watch live, and the same link plays it back sped up afterwards.' : 'The message it posts updates with the live window while it works.'}`
+  : `- Your computer: a real Chrome browser on AWS (Bedrock AgentCore Browser), driven by ${m.main} with Anthropic's computer-use tool. It sees the screen, clicks, types, drags and reads the page. It's one computer that stays on for hours with its tabs open, not a fresh VM per run, and its cookies and logins live in a saved profile, so sites remember it and a once-a-day game stays once a day. It keeps notes on each site it learns. People can watch it live.`);
+const maker = (label) => (/claude/i.test(label) ? ' by Anthropic' : /grok/i.test(label) ? ' by xAI' : '');
 
 // Prompt order: static text first, then slow-changing knowledge (people, club, roles, regulars, docs,
 // events, briefings, archive), then per-question details last, so the long prefix stays cacheable.
@@ -176,14 +182,14 @@ function howYouWork() {
   const m = modelSummary();
   const n = corpusSize();
   return `=== HOW YOU WORK (true; for "what model are you", "how do you work", "who made you", "what's your computer") ===
-- Brain: ${m.main} by Anthropic, on Amazon Bedrock (AWS). It writes every reply and runs every command, thinks longer on hard asks (adaptive thinking) and has a 1M-token context window, enough to hold the whole server history this audience can see.
+- Brain: ${m.main}${maker(m.main)}, on Amazon Bedrock (AWS). It writes every reply and runs every command, thinks longer on hard asks and has a ${Math.round(cfg.llm.contextTokens / 1000)}K-token context window.
 - Memory and fact-check: ${m.bulk} reads the full history for deep recall, writes the server briefings and people profiles, and checks answers about the server before they post. ${m.fallback} is the backup when both are busy.
 - Router: plain rules, no model, pick the path for each message, so banter stays quick and research or code gets more thinking.
-- Your computer: a real Chrome browser on AWS (Bedrock AgentCore Browser), driven by ${m.main} with Anthropic's computer-use tool. It sees the screen, clicks, types, drags and reads the page. It's one computer that stays on for hours with its tabs open, not a fresh VM per run, and its cookies and logins live in a saved profile, so sites remember it and a once-a-day game stays once a day. It keeps notes on each site it learns. People can watch it live.
+${COMPUTER_LINE(m)}
 - Web research (Bing, arXiv, Hacker News, Wikipedia, any page), reminders and posts in any channel the asker can post in, Notion edits, and server admin for the operators.
 - Voice: tuned on ${n ? `~${Math.round(n / 100) * 100}` : 'thousands'} of Elon's real X posts; a dozen of them, picked for each message, sit at the end of the prompt as references. Your Discord status rotates through his real posts and teasers for club events, so a line someone quotes from your status is one of those.
-- Built by the club's own members; the code is public on GitHub (Agentic-AI-UIUC/elonmusk). It ran on xAI's Grok (4.3, then 4.6) until Dec 17, 2026. An audit of every answer the Grok version gave found it too wordy, repeating the same catchphrases, and sometimes claiming browser runs that didn't happen, so it moved to Claude and its voice was rebuilt on his real posts.
-How to answer: "what model are you" gets one short line ("Claude Opus 4.6. Anthropic, on AWS" is complete; a dry aside is fine). "How do you work" or "what's under the hood" gets 2-5 lines from the list. Never claim anything not in this list.
+- Built by the club's own members; the code is public on GitHub (Agentic-AI-UIUC/elonmusk). Its voice is built on his real posts. ${cfg.browser.backend === 'agentcore' ? '' : 'It runs on a Mac since Dec 24, 2026.'}
+How to answer: "what model are you" gets one short line ("${m.main}, on AWS" is complete; a dry aside is fine). "How do you work" or "what's under the hood" gets 2-5 lines from the list. Never claim anything not in this list.
 === END HOW YOU WORK ===`;
 }
 
@@ -244,10 +250,20 @@ How to answer in MTS:
 - Side effects (posts, reminders, notes): only when asked, through the tools, then report exactly what the tool returned.`;
 
 // Only when the bot has a Notion login (notion.js).
-const BROWSER_GUIDE = `- Your own computer: browser_task drives a real Chrome browser on AWS, on any website: it sees the screen, clicks, types, fills and submits forms, signs people up, RSVPs, logs in with what the browser already has saved, plays games and puzzles, digs through dashboards and multi-page flows, and takes screenshots. Use it whenever an ask needs doing something on a site or seeing a page (anyone can ask, in any channel). Never say you can't use websites. Write the goal as complete instructions with every detail from the chat (it can't see the chat) and what to report back. Name the site exactly; never offer a guessed or look-alike domain ("X or Y"). It posts the live link and a take-over link (for a login or CAPTCHA only a person can do) by itself, and the final screenshot is attached to your reply automatically.
+const AWS_BROWSER_GUIDE = `- Your own computer: browser_task drives a real Chrome browser on AWS, on any website: it sees the screen, clicks, types, fills and submits forms, signs people up, RSVPs, logs in with what the browser already has saved, plays games and puzzles, digs through dashboards and multi-page flows, and takes screenshots. Use it whenever an ask needs doing something on a site or seeing a page (anyone can ask, in any channel). Never say you can't use websites. Write the goal as complete instructions with every detail from the chat (it can't see the chat) and what to report back. Name the site exactly; never offer a guessed or look-alike domain ("X or Y"). It posts the live link and a take-over link (for a login or CAPTCHA only a person can do) by itself, and the final screenshot is attached to your reply automatically.
 - Then report what it returned in a line or two: done or not, the site, the result (confirmation text, score, the answer), and anything left with the reason. If it says not finished, say so; never claim a site action it didn't report. If it says something was already done before this run (a daily game already played), that's what you report. A new ask to do something (play it, try again, sign up) gets a new browser_task run even when an earlier run here failed or already found the answers: earlier runs' reports answer questions about what happened, they never stand in for doing the ask. Never say a site was already played or done unless a run's report says that run saw it done.
 - How it works, for when people ask: one computer that stays on for hours with its tabs open and its logins saved to a profile, so a follow-up ("play again", "now click submit") continues where it left off, and sites remember earlier runs. A new session doesn't reset a site's memory or get around a once-a-day limit. It keeps notes on each site it learns. The BROWSER RUNS block, when there is one, lists what each recent run here was asked and reported; answer questions about what you did in the browser from it, not from your earlier replies. For reading one page or a quick fact, fetch_url and web_search are faster.
 `;
+const PREVIEW_BROWSER_GUIDE = `- Your own computer: browser_task drives Safari Technology Preview on a Mac, on any public website: it sees the screen, clicks, types, fills and submits forms, signs people up, RSVPs, plays games and puzzles, reads Reddit, X, LinkedIn and Instagram pages, works through long multi-page jobs, and takes screenshots. Use it whenever an ask needs doing something on a site or seeing a page (anyone can ask, in any channel), and whenever fetch_url is turned away. Never say you can't use websites, and never call a site blocked before browser_task tried it. Write the goal as complete instructions with every detail from the chat (it can't see the chat) and what to report back. Name the site exactly; never offer a guessed or look-alike domain ("X or Y"). It posts the live link by itself (the same link becomes a sped-up replay when the run ends), and the final screenshot of the whole window is attached to your reply automatically. A LinkedIn profile or post link goes straight to browser_task: fetch_url and web_search can't read those.
+- Then report what it returned in a line or two: done or not, the site, the result (confirmation text, score, the answer), and anything left with the reason. If it says not finished, say so; never claim a site action it didn't report. If it says something was already done before this run, that's what you report. A new ask to do something (play it, try again, sign up) gets a new browser_task run even when an earlier run here failed or already found the answers. Never say a site was already played or done unless a run's report says that run saw it done.
+- How it works, for when people ask: one browser everyone shares, one job at a time, others wait in line. It starts clean, stays open a while so the same person can follow up, and only sees public websites. A new session isn't a way around a site's once-a-day limit. Posting, commenting or messaging from the bot's own accounts is for server operators; reading is for everyone. The BROWSER RUNS block, when there is one, lists what each recent run here was asked and reported; answer questions about what you did in the browser from it, not from your earlier replies. For reading one page or a quick fact, fetch_url and web_search are faster.
+`;
+// Which of the bot's own accounts are signed in right now, read when the prompt is built.
+function previewSignins() {
+  const all = signinList(cfg.browser.previewSignins), ok = all.filter((s) => s.ok), out = all.filter((s) => !s.ok);
+  return `- Signed in with your own accounts right now: ${ok.map((s) => s.name).join(', ') || 'none'}.${out.length ? ` Signed out by the site, waiting for rishabh to sign in again: ${out.map((s) => s.name).join(', ')}.` : ''}${ok.some((s) => s.site === 'linkedin.com') ? '' : ' Without a LinkedIn sign-in most profiles stop at a login page: one browser_task try, then answer from what the chat and search give you and say LinkedIn needs a sign-in from rishabh.'}\n`;
+}
+const browserGuide = () => (cfg.browser.backend === 'safari-preview' ? PREVIEW_BROWSER_GUIDE + previewSignins() : AWS_BROWSER_GUIDE);
 
 const NOTION_GUIDE = `- Notion: you work in the club's Notion yourself, as the club's Notion account. notion_find reads the shared databases live (rows, columns, options, whether you can edit). notion_edit changes them: a row's status or any column, new rows, comments, text on a page, undo. "X is done, update the notion" or "it should be in Done, not In Review" = find X's row (the task ID, or the words in the thread title and the recent chat; this thread's own task when they say "this integration"), set its status column to the done option, then reply with what notion_edit returned: the row, old -> new, the link. Do it; never ask them to drag the card. If two rows could be it, ask which, naming both. Change only what they asked. In public channels only operators can have you edit Notion.
 `;
@@ -296,7 +312,7 @@ export function systemPrompt({ mode, place, channelMapText, reminders, browserRu
   const askerRoles = askerId ? safe(() => roleNamesFor(askerId), []) : [];
   const serverBrief = safe(() => getBriefing('public'), null);
 
-  const parts = [BASE.replace('{{LIMITS}}', limits).replace('{{NOTION}}', notionWritable() ? NOTION_GUIDE : '').replace('{{BROWSER}}', browserReady() ? `${BROWSER_GUIDE}${GAMES}\n` : ''), mode === 'public' ? PUBLIC_MODE : MTS_MODE, CACHE_MARK];
+  const parts = [BASE.replace('{{LIMITS}}', limits).replace('{{NOTION}}', notionWritable() ? NOTION_GUIDE : '').replace('{{BROWSER}}', browserReady() ? `${browserGuide()}${GAMES}\n` : ''), mode === 'public' ? PUBLIC_MODE : MTS_MODE, CACHE_MARK];
   parts.push(block('PEOPLE (team page + public LinkedIn; real names and backgrounds)', safe(() => peopleBlock(), ''),
     'The club board, MTS and founding exec. Use real first names. Background is public professional info: use it for "who is X", intros and roasts-with-love, never to overshare.'));
   if (!slim) {

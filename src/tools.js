@@ -14,7 +14,7 @@ import { self_review } from './learning.js';
 import { ADMIN_PLUS_TOOLS, PUBLIC_PLUS_TOOLS } from './admin-plus.js';
 import { startRecall } from './recall.js';
 import { notion_find, notion_edit } from './notion.js';
-import { browser_task } from './browser.js';
+import { browser_task, browserReady } from './browser.js';
 
 // ---------- semantic memory (on-box embeddings, see memory.js) ----------
 
@@ -449,6 +449,12 @@ async function search_docs(args, ctx) {
   return hits.map((h, i) => `${i + 1}. "${h.doc.title}" (${h.doc.kind}) ${h.doc.url}\n   ${truncate(h.text.replace(/\s+/g, ' '), 500)}`).join('\n');
 }
 
+// A site that turns a plain fetch away (or sends an empty shell) usually opens in the real browser.
+function browserHint(ctx, u, status) {
+  if (!browserReady(ctx) || (status && ![401, 403, 405, 406, 429, 451, 503, 999].includes(status))) return '';
+  return `\nThe plain fetch got nothing useful. If the asker needs this page, open it with browser_task (start_url: ${u.href}); don't tell them the site is blocked before trying that.`;
+}
+
 async function fetch_url(args, ctx) {
   let url = String(args.url || '');
   const dm = url.match(/discord(?:app)?\.com\/channels\/(\d+)\/(\d+)\/(\d+)/);
@@ -470,7 +476,7 @@ async function fetch_url(args, ctx) {
     if (!addrs.length || addrs.some((a) => isPrivateIp(a.address))) return 'That host is not reachable from here.';
     const res = await fetch(u, { redirect: 'manual', signal: AbortSignal.timeout(12000), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; elon-musk-bot)' } });
     if (res.status >= 300 && res.status < 400 && res.headers.get('location')) { url = new URL(res.headers.get('location'), u).href; continue; }
-    if (!res.ok) return `HTTP ${res.status} from ${u.href}`;
+    if (!res.ok) return `HTTP ${res.status} from ${u.href}${browserHint(ctx, u, res.status)}`;
     const type = res.headers.get('content-type') || '';
     if (!/text|json|xml|markdown/.test(type)) return `Not a text page (${type}).`;
     const buf = await res.arrayBuffer();
@@ -481,7 +487,7 @@ async function fetch_url(args, ctx) {
       const r = await fetch(`https://r.jina.ai/${u.href}`, { headers: { Accept: 'text/plain' }, signal: AbortSignal.timeout(20000) }).catch(() => null);
       if (r?.ok) { const t = await r.text(); if (t.length > text.length) text = t; }
     }
-    return `${u.href}\n\n${truncate(text, 20000)}`;
+    return `${u.href}\n\n${truncate(text, 20000)}${text.length < 400 ? browserHint(ctx, u, 0) : ''}`;
   }
   return 'Too many redirects.';
 }
@@ -611,7 +617,7 @@ export const TOOL_SCHEMAS = [
   fn('search_docs', 'Keyword search across every internal doc shared in the server (Notion, Google Docs, Slides, Wispr notes). Returns matching passages with the doc link.', {
     query: str('Keywords.'), limit: { type: 'integer', description: 'Max passages, default 8.' },
   }, ['query']),
-  fn('browser_task', 'Your own computer: a real Chrome browser on AWS, driven by you (Claude Opus 4.6 with computer use: it sees the screen, clicks, types, drags and reads pages). Use it for anything that needs clicking, typing or looking at a page: sign-ups, RSVPs and registrations, forms, dashboards and account pages, multi-step flows across sites, playing or solving puzzles and games (Krillion, Wordle, anything), comparing things across pages, or a screenshot of a site. It posts a live link people can watch, and a screenshot of the final screen is attached to your reply automatically. Takes 30 seconds to 20 minutes. The computer stays on for hours between asks with its tabs, cookies and logins, and it remembers what it learned about each site, so a follow-up ("now click submit", "play again", "go back and check X") continues where it left off. When a site needs a login, CAPTCHA or code only a person has, it sends the asker a take-over link and waits. For reading one page or a quick fact, fetch_url and web_search are faster.', {
+  fn('browser_task', `Your own computer: ${cfg.browser.backend === 'safari-preview' ? 'Safari Technology Preview on a Mac' : cfg.browser.backend === 'local' ? 'a browser on a Mac' : 'a real Chrome browser on AWS'}, driven by you (it sees the screen, clicks, types, drags and reads pages). Use it for anything that needs clicking, typing or looking at a page: Reddit, X, LinkedIn, Instagram and other sites that turn a plain fetch away, sign-ups, RSVPs and registrations, forms, dashboards and account pages, multi-step flows across sites, playing or solving puzzles and games (Krillion, Wordle, anything), comparing things across pages, or a screenshot of a site. It posts a live link people can watch, and a screenshot of the final screen is attached to your reply automatically. Takes 30 seconds to 20 minutes. ${cfg.browser.backend === 'agentcore' ? 'The computer stays on for hours between asks with its tabs, cookies and logins, and it' : 'The browser stays open for a while between asks from the same person in the same channel, and it'} remembers what it learned about each site, so a follow-up ("now click submit", "play again", "go back and check X") continues where it left off. When a site needs a login, CAPTCHA or code only a person has, ${cfg.browser.backend === 'agentcore' ? 'it sends the asker a take-over link and waits' : 'only the owner of the Mac can take over, never by sending a password in chat'}. For reading one page or a quick fact, fetch_url and web_search are faster.`, {
     goal: str('The whole task in plain words, self-contained: what to do, on which site, every detail from the chat it needs (names, dates, choices, text to enter, strategy, what counts as done) and what to report back. It can\'t see this chat. Name the site exactly as the asker did; never add alternative or guessed domains ("X or Y").'),
     start_url: str('Optional: the exact page to start on, only when the asker gave it or it is the official site you are sure of (Krillion is https://krillion.io). Never a guessed or look-alike domain; leave it out if unsure and name the site in the goal.'),
     fresh: { type: 'boolean', description: 'Restart the computer\'s browser session (rarely needed: logins and cookies survive, open tabs don\'t).' },

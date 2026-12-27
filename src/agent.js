@@ -126,7 +126,7 @@ const ADMIN_NAMES = new Set(ADMIN_SCHEMAS.map((t) => t.function.name));
 // Admin tools exist only for operators. In #general their outputs hide private channel names (admin.js visibleName).
 const adminOk = (ctx) => !!ctx?.isOperator && !!ctx?.place;
 const schemasFor = (mode, ctx) => [...(mode === 'public' ? TOOL_SCHEMAS.filter((t) => !PUBLIC_BLOCKED.has(t.function.name)) : TOOL_SCHEMAS), ...(adminOk(ctx) ? ADMIN_SCHEMAS : [])]
-  .filter((t) => t.function.name !== 'browser_task' || browserReady());
+  .filter((t) => t.function.name !== 'browser_task' || browserReady(ctx));
 
 // The memory layer's brief for the fact-check: already done, or (for questions answered from history) worth a
 // short wait. Anything else goes without it rather than holding the reply.
@@ -269,10 +269,10 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
         continue;
       }
       // "I can't browse websites" or "you'll have to sign up yourself" while it has its own browser.
-      if (out && !browserRetry && browserReady() && !tools.includes('browser_task') && (NO_WEB_HANDS.test(out) || (SAYS_CANT.test(out) && isBrowserAsk(question)))) {
+      if (out && !browserRetry && browserReady(ctx) && !tools.includes('browser_task') && (NO_WEB_HANDS.test(out) || (SAYS_CANT.test(out) && isBrowserAsk(question)))) {
         browserRetry = true;
         messages.push({ role: 'assistant', content: m.content || out });
-        messages.push({ role: 'user', content: 'Before saying you can\'t: you have your own computer. browser_task drives a real Chrome browser on any website (clicking, typing, forms, sign-ups, logins it already has, puzzles, games, screenshots) and posts a live link people can watch. If the asker wants something done or looked at on a site, call it with the whole task as the goal and report what it returns. If they didn\'t ask for that, return your reply unchanged.' });
+        messages.push({ role: 'user', content: 'Before saying you can\'t: you have your own computer. browser_task drives a real browser on any website (clicking, typing, forms, sign-ups, Reddit and other social sites, logins it already has, puzzles, games, screenshots) and posts a live link people can watch. If the asker wants something done or looked at on a site, call it with the whole task as the goal and report what it returns. If they didn\'t ask for that, return your reply unchanged.' });
         max = Math.max(max, round + 3);
         continue;
       }

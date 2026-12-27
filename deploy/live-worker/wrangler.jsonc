@@ -1,0 +1,16 @@
+// The public page for browser runs: live while it works, a sped-up replay after. See README.md.
+// Deploy from this folder: npx wrangler@4 deploy
+{
+  "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
+  "name": "elon-live",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  // Request logs would store every link, and the link is the permission. Keep them off.
+  "observability": { "enabled": false },
+  "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }],
+  "durable_objects": { "bindings": [{ "name": "RUNS", "class_name": "LiveRun" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LiveRun"] }]
+}

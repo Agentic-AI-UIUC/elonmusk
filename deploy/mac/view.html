@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Elon's browser on this Mac</title><link rel="stylesheet" href="/view.css"><script type="module" src="/view.js"></script></head>
+<body><main>
+<header><h1>Elon's browser</h1><p id="status" role="status">Checking…</p></header>
+<section id="signins"><h2>Sign-ins</h2><ul id="sites"></ul><form id="other"><label for="site">Another site</label><input id="site" type="text" placeholder="example.com" autocomplete="off" spellcheck="false"><button>Sign in</button></form><p id="said" role="status"></p></section>
+<section id="session" hidden>
+<div class="bar"><h2 id="title"></h2><select id="pick" aria-label="Browser session" hidden></select><span class="gap"></span><button id="back" class="ctl">Back</button><button id="done" class="ctl" hidden>Hand it back to Elon</button><button id="save" class="ctl" hidden>Save sign-in</button><button id="cancel" class="ctl" hidden>Close</button></div>
+<div id="stage" tabindex="0" role="application" aria-label="Safari in the bot's virtual Mac. Click it, then type or paste."><img id="screen" alt="Safari window" draggable="false"></div>
+<p id="hint"></p><ol id="steps"></ol>
+</section>
+</main></body></html>

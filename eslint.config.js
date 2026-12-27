@@ -3,7 +3,9 @@ import globals from 'globals';
 // Correctness only, no style rules. no-undef is the one that matters: a typo'd or missing variable
 // (like `noPing`) parses fine, passes `node --check`, and only throws when that line runs in production.
 export default [
-  { ignores: ['node_modules/**', 'data/**'] },
+  { ignores: ['node_modules/**', 'data/**', '**/.wrangler/**'] },
+  { files: ['deploy/mac/view.js'], languageOptions: { globals: { ...globals.browser } } },
+  { files: ['deploy/live-worker/worker.js'], languageOptions: { globals: { ...globals.serviceworker, WebSocketPair: 'readonly' } } },
   {
     files: ['**/*.js', '**/*.mjs'],
     languageOptions: { ecmaVersion: 'latest', sourceType: 'module', globals: { ...globals.node } },

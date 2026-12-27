@@ -69,6 +69,9 @@ Elon's own browser ([BROWSER.md](BROWSER.md)). It turns on when `BROWSER_ID` is 
 | `BROWSER_EFFORT` | `medium` | reasoning effort for the driver |
 | `BROWSER_MODEL_TIMEOUT_MS` | `180000` | per model call, before falling back |
 | `BROWSER_LIVE_FPS` | `3` | most frames a second uploaded to the live page |
+| `LIVE_SHARE_URL`, `LIVE_SHARE_SECRET` | (none) | live page and replays for the Safari backend: see [deploy/live-worker](../deploy/live-worker/README.md) |
+| `BROWSER_FFMPEG` | (none) | path to ffmpeg, for the replay video |
+| `BROWSER_PREVIEW_VM_IDLE_MIN` | `5` | Safari backend: quiet minutes before its VM shuts down; `0` keeps it on with Safari open (see [deploy/mac](../deploy/mac/README.md)) |
 | `LIVE_VIEW_URL` | (none) | the live-view Lambda's function URL |
 | `LIVE_VIEW_SECRET` | (secret) | HMAC key for live links, shared with the Lambda. On the server it comes from SSM `/elon-musk-bot/LIVE_VIEW_SECRET` |
 | `LIVE_BUCKET` | (none) | the bucket the frames go to (`fetch-secrets.sh` sets it from the account id) |

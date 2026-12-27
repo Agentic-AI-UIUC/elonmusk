@@ -1,5 +1,7 @@
 # Elon's browser
 
+> Since Dec 24, 2026 the bot runs on a Mac with Safari Technology Preview in a VM. That setup, its live page, replays and sign-ins are in [deploy/mac/README.md](../deploy/mac/README.md) and [deploy/live-worker/README.md](../deploy/live-worker/README.md). This page describes the AWS version.
+
 Elon has its own computer: a Chrome browser in Amazon Bedrock AgentCore that it drives by itself with Claude's computer use, the way a person would: it looks at the screen, moves the mouse, clicks, types, drags and scrolls. Anyone in the server can ask for something done on a website, in any channel ("rsvp me to lu.ma/xyz", "solve today's wordle", "fill out this form", "check out the cheapest thing on saucedemo"). Elon:
 
 1. posts **"On it, watch live: <link>"** right away, a page anyone can open to watch the screen and the step log while it works,

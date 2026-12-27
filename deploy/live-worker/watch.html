@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Elon's browser</title>
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f6f4,#131416);--panel:light-dark(#fff,#1b1d20);--line:light-dark(#dcdcd8,#2c2f34);--text:light-dark(#1a1b1d,#ececea);--dim:light-dark(#63666b,#989ca3);--hot:light-dark(#d9440c,#ff6b35);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);min-height:100dvh}
+header{display:flex;align-items:center;gap:12px;height:48px;padding:0 16px;border-bottom:1px solid var(--line)}
+h1{font-size:15px;font-weight:600;margin:0;white-space:nowrap}
+#status{display:flex;align-items:center;gap:7px;font-weight:500}
+#dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
+.live #dot{background:var(--hot)}
+@media (prefers-reduced-motion:no-preference){.live #dot{animation:beat 1.6s ease-in-out infinite}@keyframes beat{50%{opacity:.35}}}
+#clock,#watching,time,#at{font-variant-numeric:tabular-nums;color:var(--dim)}
+#watching{margin-left:auto}
+main{display:grid;grid-template-columns:minmax(0,1fr) 320px;height:calc(100dvh - 48px)}
+#left{padding:16px;overflow:auto;min-width:0}
+#stage{position:relative;aspect-ratio:1280/800;max-height:calc(100dvh - 190px);margin:0 auto;border-radius:10px;overflow:hidden;background:light-dark(#e7e7e3,#0c0d0e);border:1px solid var(--line)}
+#stage img,#stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
+#note{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--dim)}
+#note.over{inset:auto auto 12px 12px;display:block;padding:6px 10px;border-radius:7px;background:rgb(0 0 0/.72);color:#fff;font-size:13px}
+#controls{display:flex;align-items:center;gap:10px;padding:10px 0 0}
+button,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:7px;height:32px;padding:0 12px;cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+#play{width:74px;padding:0}
+#seek{flex:1;min-width:60px;accent-color:var(--hot);height:32px;margin:0}
+#at{white-space:nowrap;font-size:13px}
+#task{margin:16px 0 0;overflow-wrap:anywhere}
+#who,#where{color:var(--dim);font-size:13px;margin:4px 0 0;overflow-wrap:anywhere}
+#where a{color:inherit}
+#result{margin:14px 0 0;padding-top:14px;border-top:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere}
+aside{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+h2{font-size:13px;font-weight:600;color:var(--dim);margin:0;padding:14px 16px 8px}
+ol{list-style:none;margin:0;padding:0 8px 16px;overflow:auto;flex:1}
+li button{display:grid;grid-template-columns:44px 1fr;gap:4px;width:100%;height:auto;text-align:left;background:none;border:0;padding:6px 8px;border-radius:6px;font-size:14px;overflow-wrap:anywhere}
+li button:disabled{cursor:default;color:inherit}
+li button:not(:disabled):hover{background:var(--panel)}
+li time{font-size:12.5px;line-height:20px}
+li.now button{background:var(--panel);box-shadow:inset 2px 0 0 var(--hot)}
+@media (max-width:860px){main{display:block;height:auto}#left{padding:12px}#stage{max-height:none}aside{border-left:0;border-top:1px solid var(--line)}ol{overflow:visible}header{padding:0 12px}#at{font-size:12px}}
+@media (max-width:420px){h1{display:none}}
+</style>
+</head>
+<body>
+<header><h1>Elon's browser</h1><div id="status" role="status"><span id="dot"></span><span id="word">Connecting</span></div><span id="clock"></span><span id="watching"></span></header>
+<main>
+  <section id="left">
+    <div id="stage"><img id="screen" alt="Safari window, live" hidden><video id="video" muted playsinline preload="auto" hidden></video><div id="note">Connecting…</div></div>
+    <div id="controls" hidden><button id="play">Play</button><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Position in the replay"><span id="at"></span><select id="speed" aria-label="Replay speed"></select></div>
+    <p id="task"></p><p id="who"></p><p id="where"></p><div id="result" hidden></div>
+  </section>
+  <aside><h2>Steps</h2><ol id="steps"></ol></aside>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const base = location.pathname.replace(/\/+$/, '');
+const mmss = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+let state = null, skew = 0, tries = 0, frameUrl = '', replaying = false, pinned = true;
+const over = () => ['done', 'stopped'].includes(state?.status) || !!state?.gone;
+
+function note(text, small) { $('note').textContent = text; $('note').hidden = !text; $('note').classList.toggle('over', !!small); }
+function show(blob) {
+  const next = URL.createObjectURL(blob);
+  $('screen').src = next;
+  $('screen').hidden = replaying;
+  if (frameUrl) { const old = frameUrl; setTimeout(() => URL.revokeObjectURL(old), 500); }
+  frameUrl = next;
+  if (!replaying && !state?.hidden) note('');
+}
+function word() {
+  if (!state) return 'Connecting';
+  if (state.gone && !state.endedAt) return 'Cut off, the bot went offline';
+  if (state.status === 'waiting') return 'Waiting for a sign-in';
+  if (state.status === 'done') return `Finished in ${mmss(state.endedAt - state.startedAt)}`;
+  if (state.status === 'stopped') return `Stopped after ${mmss(state.endedAt - state.startedAt)}`;
+  return state.connected === false ? 'Reconnecting' : 'Live';
+}
+function draw() {
+  document.body.classList.toggle('live', !!state && !over());
+  $('word').textContent = word();
+  $('watching').textContent = state?.watching > 1 ? `${state.watching} watching` : '';
+  if (!state) return;
+  $('task').textContent = state.goal || '';
+  $('who').textContent = state.by ? `Asked by ${state.by}` : '';
+  $('where').replaceChildren();
+  if (/^https?:/.test(state.url || '')) { const a = document.createElement('a'); a.href = state.url; a.rel = 'noreferrer noopener'; a.target = '_blank'; a.textContent = state.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 140); $('where').append(a); }
+  $('result').hidden = !state.summary; $('result').textContent = state.summary || '';
+  const list = $('steps'), rows = state.steps || [];
+  if (list.childElementCount !== rows.length || replaying !== (list.dataset.replay === '1')) {
+    list.dataset.replay = replaying ? '1' : '0';
+    list.replaceChildren(...rows.map((s, i) => {
+      const li = document.createElement('li'), b = document.createElement('button'), t = document.createElement('time');
+      t.textContent = mmss(s.t - state.startedAt);
+      b.append(t, document.createTextNode(s.say));
+      b.disabled = !replaying;
+      b.onclick = () => { $('video').currentTime = videoTime(s.t) + 0.02; play(); };
+      li.append(b); li.dataset.i = i; return li;
+    }));
+    if (!replaying && pinned) list.scrollTop = list.scrollHeight;
+  }
+  if (!replaying) {
+    [...list.children].forEach((li, i) => li.classList.toggle('now', !over() && i === rows.length - 1));
+    if (state.hidden) { $('screen').hidden = true; note('The screen is hidden while it is on a sign-in or private page.'); }
+    else if (over()) note(state.replay === undefined && !state.noReplay && !state.gone ? 'Making the replay…' : 'This is the last screen. There is no replay for this run.', !$('screen').hidden);
+    else if ($('screen').hidden) note(frameUrl ? '' : 'Opening Safari…');
+    if (!state.hidden && frameUrl) $('screen').hidden = false;
+  }
+  if (state.replay && !replaying) startReplay();
+}
+
+// marks pairs a real time with its place in the sped-up video.
+function videoTime(t) {
+  const m = state.replay.marks || [];
+  for (let i = 1; i < m.length; i++) if (t <= m[i][0]) { const [a, x] = m[i - 1], [b, y] = m[i]; return Math.max(0, x + (y - x) * Math.min(1, Math.max(0, (t - a) / Math.max(1, b - a)))); }
+  return m.at(-1)?.[1] || 0;
+}
+function realTime(v) {
+  const m = state.replay.marks || [];
+  for (let i = 1; i < m.length; i++) if (v <= m[i][1]) { const [a, x] = m[i - 1], [b, y] = m[i]; return a + (b - a) * ((v - x) / Math.max(0.001, y - x)); }
+  return m.at(-1)?.[0] || state.endedAt;
+}
+const v = $('video');
+const play = () => v.play().catch(() => {});
+function startReplay() {
+  replaying = true;
+  $('stage').style.aspectRatio = '1280/856'; // the video has a bar with the step under the window
+  const x = Math.max(1, state.replay.speed || 1);
+  $('speed').replaceChildren(...[0.25, 0.5, 1, 2].map((r) => new Option(`${x * r >= 10 ? Math.round(x * r) : Math.round(x * r * 10) / 10}x`, r, r === 1, r === 1)));
+  v.src = `${base}/replay.mp4`;
+  v.onloadeddata = () => { $('screen').hidden = true; v.hidden = false; note(''); $('controls').hidden = false; play(); };
+  v.onerror = () => { v.hidden = true; $('screen').hidden = !frameUrl; note('The replay did not load. Reload the page to try again.', !!frameUrl); };
+  draw();
+}
+$('play').onclick = () => { if (v.ended) v.currentTime = 0; if (v.paused) play(); else v.pause(); };
+$('speed').onchange = () => { v.playbackRate = Number($('speed').value); };
+$('seek').oninput = () => { if (v.duration) v.currentTime = $('seek').value / 1000 * v.duration; };
+v.onplay = v.onpause = v.onended = () => { $('play').textContent = v.ended ? 'Replay' : v.paused ? 'Play' : 'Pause'; v.playbackRate = Number($('speed').value) || 1; };
+let lit = -1;
+function tick() {
+  if (replaying && v.duration) {
+    if (document.activeElement !== $('seek') || !v.paused) $('seek').value = v.currentTime / v.duration * 1000;
+    const now = realTime(v.currentTime);
+    $('at').textContent = `${mmss(now - state.startedAt)} / ${mmss(state.endedAt - state.startedAt)}`;
+    let i = (state.steps || []).findLastIndex((s) => s.t <= now + 150);
+    if (i !== lit) { lit = i; [...$('steps').children].forEach((li, n) => { li.classList.toggle('now', n === i); if (n === i && matchMedia('(min-width:861px)').matches) li.scrollIntoView({ block: 'nearest' }); }); }
+  } else if (state && !over()) $('clock').textContent = mmss(Date.now() + skew - state.startedAt);
+  if (over()) $('clock').textContent = '';
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+$('steps').onscroll = () => { const l = $('steps'); pinned = l.scrollHeight - l.scrollTop - l.clientHeight < 40; };
+document.onkeydown = (e) => {
+  if (!replaying || /^(INPUT|SELECT|BUTTON)$/.test(e.target.tagName)) return;
+  if (e.key === ' ') { e.preventDefault(); $('play').click(); }
+  if (e.key === 'ArrowLeft') v.currentTime -= 2;
+  if (e.key === 'ArrowRight') v.currentTime += 2;
+};
+
+function connect() {
+  const ws = new WebSocket(`${location.protocol === 'http:' ? 'ws' : 'wss'}://${location.host}${base}/ws`);
+  ws.binaryType = 'blob';
+  ws.onmessage = ({ data }) => {
+    tries = 0;
+    if (typeof data !== 'string') { show(new Blob([data], { type: 'image/jpeg' })); return; }
+    state = JSON.parse(data); skew = state.now - Date.now(); draw();
+    if (state.replay) ws.close();
+  };
+  ws.onclose = () => {
+    if (state?.replay) return;
+    if (++tries > 40) { $('word').textContent = 'Not connected'; note('Lost the connection. Reload the page to try again.', !!frameUrl); return; }
+    if (!state && tries > 3) note('This run is not here any more.');
+    setTimeout(connect, Math.min(8000, 500 * tries));
+  };
+}
+connect();
+</script>
+</body>
+</html>

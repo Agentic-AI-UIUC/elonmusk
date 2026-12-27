@@ -1,15 +1,16 @@
 import crypto from 'node:crypto';
 
-// Signed links to a browser run's live page (browser.js makes them, the viewer Lambda in deploy/live-view checks
-// them). No imports beyond node:crypto, because the Lambda bundles this file as is.
+// Signed links to a browser run's live page (browser.js makes them; the Worker in deploy/live-worker and the older
+// Lambda in deploy/live-view check them). No imports beyond node:crypto, because both bundle this file as is.
 //
 //   <session id>.<expiry, unix seconds in base 36>.<kind>.<signature>
 //
 // kind w = watch (any number of people, the screen feed and the step log), c = take over (the real interactive
-// stream, one person at a time, for a login or CAPTCHA). The signature is an HMAC-SHA256 over the first three parts
-// with LIVE_VIEW_SECRET, cut to 22 base64url characters (132 bits).
+// stream, one person at a time, for a login or CAPTCHA), p = push (the bot's own side, never posted). The signature
+// is an HMAC-SHA256 over the first three parts with LIVE_VIEW_SECRET (LIVE_SHARE_SECRET for the Worker), cut to 22
+// base64url characters (132 bits).
 
-const KINDS = new Set(['w', 'c']);
+const KINDS = new Set(['w', 'c', 'p']);
 const SID = /^[A-Za-z0-9_-]{8,64}$/;
 
 const sig = (secret, payload) => crypto.createHmac('sha256', String(secret)).update(payload).digest('base64url').slice(0, 22);

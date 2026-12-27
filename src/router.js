@@ -80,8 +80,21 @@ export function isNotionAsk(text) {
 // "solve today's wordle", "screenshot of our site". These are commands for browser_task, not web lookups.
 const CHAT_ABOUT_GAMES = /\b(?:do|did|have) (?:you|u) (?:ever |even |still |actually )?(?:play|like|enjoy|love|hate)\b|\bwhat (?:\w+ )?(?:games?|puzzles?) (?:do|did|have) (?:you|u)\b|\bfavou?rite (?:\w+ )?(?:games?|puzzles?)\b/i;
 const SITEISH = /https?:\/\/|\b[\w-]+\.(?:com|org|net|io|ai|co|dev|app|ma|edu|gov|so|me|gg|xyz)\b|\b(?:websites?|site|web ?page|page|portal|form|browser|online)\b/i;
+// Social sites turn plain page fetches away and need a real browser (Dec 24: a Reddit link came back "Reddit blocks the
+// fetch" and nobody opened it). A link with words around it, or the site's name with something to look at there.
+const SOCIAL_LINK = /https?:\/\/(?:[\w-]+\.)*(?:reddit\.com|redd\.it|linkedin\.com|instagram\.com|x\.com|twitter\.com|tiktok\.com|threads\.net|threads\.com|facebook\.com)\/\S*/i;
+const SOCIAL_NAME = /\b(?:reddit|subreddit|linkedin|instagram|insta|twitter|tiktok|threads\.net|facebook)\b|(?:^|\s)r\/\w{2,}/i;
+const LOOK_VERB = /\b(?:check|look (?:up|at|on|for|through)|search|find|browse|scroll|go (?:on|to|through)|open|visit|read|see|pull up|summari[sz]e|what (?:do|are|is) (?:people|everyone|they|folks|students)|top posts?|hot posts?|comments? (?:on|in|under))\b/i;
+export function isSocialAsk(text) {
+  const t = String(text || '');
+  if (SOCIAL_LINK.test(t)) return /[a-z]{2,}/i.test(t.replace(/https?:\/\/\S+/g, ' ').replace(/<@[^>]*>/g, ' '));
+  if (/\b(?:post|tweet|dm|message|write|draft)\b[^.\n]{0,40}\b(?:about|for|to)\b/i.test(t) && !/\b(?:find|search|check|read|see|look)\b/i.test(t)) return false;
+  return SOCIAL_NAME.test(t) && LOOK_VERB.test(t);
+}
+
 export function isBrowserAsk(text) {
   const t = String(text || '');
+  if (isSocialAsk(t)) return true;
   if (/\b(?:use|open|fire up|on|with|in) (?:your|ur|the|a) (?:own )?(?:browser|computer|pc|laptop|chrome)\b|\bbrowser ?(?:task|agent|use)\b|\bcomputer use\b/i.test(t)) return true;
   if (/\b(?:sign (?:me|us|him|her|them|everyone) up|register (?:me|us|him|her|them)|rsvp|fill (?:out|in) (?:the|this|that|my|our|a|an)\b|submit (?:the|this|that|my|our) (?:form|application|registration)|check ?out (?:the|my) cart|add (?:it |this |that )?to (?:the |my )?cart|book (?:a|the|me|us) (?:room|table|slot|ticket|flight|spot)|log ?in(?:to)? (?:to )?(?:the |my |our )?\S+ and)\b/i.test(t)) return true;
   // "do you play chess", "what games do you like": chat about games, not a run. "can you play..." stays a request.
