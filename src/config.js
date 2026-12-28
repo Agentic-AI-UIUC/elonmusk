@@ -11,6 +11,8 @@ const US_REGIONS = 'us-east-2,us-east-1,us-west-2,us-west-1';
 const GLOBAL_REGIONS = 'us-east-2,us-east-1,us-west-2,us-west-1,eu-west-1,eu-central-1,ap-northeast-1,ap-southeast-1,ap-southeast-2';
 // "anthropic.claude-opus-4-6-v1" -> "Claude Opus 4.6", for "what model are you" and the logs.
 export function prettyModel(id) {
+  const o = String(id || '').match(/^gpt-(\d+(?:\.\d+)?)(?:-([a-z]+))?$/i);
+  if (o) return `GPT-${o[1]}${o[2] ? ` ${o[2][0].toUpperCase()}${o[2].slice(1)}` : ''}`;
   const g = String(id || '').match(/grok-(\d+)(?:[.-](\d+))?/i);
   if (g) return `Grok ${g[1]}${g[2] ? `.${g[2]}` : ''}`;
   const m = String(id || '').match(/claude-(opus|sonnet|haiku)-(\d+)-(\d{1,2})(?!\d)/i) || String(id || '').match(/claude-(\d+)-(\d{1,2})-(opus|sonnet|haiku)/i);
@@ -31,6 +33,8 @@ function model(prefix, d) {
     vision: e('VISION') !== 'false',
     // Set <PREFIX>_BASE_URL to call an OpenAI-compatible endpoint (Bedrock mantle, e.g. Grok) instead of Claude.
     baseURL: (e('BASE_URL') || '').trim(),
+    // 'responses' (OpenAI) or 'chat' (everyone else). See llm-responses.js.
+    api: e('API') || (/^https:\/\/api\.openai\.com\//.test(e('BASE_URL') || '') ? 'responses' : 'chat'),
     apiKey: (e('API_KEY') || process.env.LLM_API_KEY || '').trim(),
     usRegions: regions(e('US_REGIONS') ?? process.env.LLM_US_REGIONS, US_REGIONS),
     globalRegions: regions(e('GLOBAL_REGIONS') ?? process.env.LLM_GLOBAL_REGIONS, GLOBAL_REGIONS),
@@ -71,7 +75,8 @@ export const cfg = {
   operatorUserIds: list(process.env.OPERATOR_USER_IDS),
   operatorRoleIds: list(process.env.OPERATOR_ROLE_IDS),
 
-  // Layered models, all Claude on Amazon Bedrock (llm-client.js). main, Claude Opus 4.6: every answer and command,
+  // Layered models (llm-client.js). The defaults below are Claude on Amazon Bedrock; the live bot's own choices are in
+  // deploy/smol/bot.env. main, Claude Opus 4.6: every answer and command,
   // images and the browser driver. bulk, Claude Sonnet 4.6: the memory layer that reads the whole server history,
   // the fact-check, briefings, profiles, learning, summaries. fallback, Claude Haiku 4.5: last resort.
   // Each model is called through lanes (source region x us./global. profile) because this account gets 5 requests
@@ -86,7 +91,7 @@ export const cfg = {
   // The browser driver needs Claude (computer-use tool). When main and bulk are not Claude it uses this one.
   browserLlm: model('BROWSER_LLM', { model: 'anthropic.claude-sonnet-4-6', label: 'Claude Sonnet 4.6', maxTokens: 16000, timeoutMs: 150000, contextTokens: 1_000_000, rpm: 10 }),
   // Vision models the browser driver may fall back to on the same endpoint, best first.
-  browserBackupModel: process.env.BROWSER_BACKUP_MODEL ? { model: process.env.BROWSER_BACKUP_MODEL, label: process.env.BROWSER_BACKUP_MODEL, baseURL: (process.env.BROWSER_BACKUP_BASE_URL || '').trim(), apiKey: (process.env.LLM_API_KEY || '').trim(), vision: true, maxTokens: 6000, timeoutMs: 90_000, contextTokens: 200_000 } : null,
+  browserBackupModel: process.env.BROWSER_BACKUP_MODEL ? { model: process.env.BROWSER_BACKUP_MODEL, label: process.env.BROWSER_BACKUP_MODEL, baseURL: (process.env.BROWSER_BACKUP_BASE_URL || '').trim(), api: process.env.BROWSER_BACKUP_API || 'chat', apiKey: (process.env.BROWSER_BACKUP_API_KEY || process.env.LLM_API_KEY || '').trim(), vision: true, maxTokens: 6000, timeoutMs: 90_000, contextTokens: 200_000 } : null,
   fallback: model('FALLBACK', { model: 'anthropic.claude-haiku-4-5-20251001-v1:0', label: 'Claude Haiku 4.5', maxTokens: 8000, timeoutMs: 60000, contextTokens: 200_000, rpm: 10, effort: false, thinking: false }),
   // Test hook: send Bedrock calls to this URL instead of AWS (test/fallback.test.js).
   llmEndpoint: (process.env.LLM_ENDPOINT || '').trim(),
@@ -118,10 +123,17 @@ export const cfg = {
     'anthropic.claude-haiku-4-5-20251001-v1:0': [1, 0.1, 5, 1.25],
     'xai.grok-4.6': [2.2, 0.55, 6.6],
     'xai.grok-4.3': [1.25, 0.2, 2.5],
+    'gpt-6.2-sol': [2, 0.1, 10],
+    'gpt-6.1-terra': [1, 0.05, 5],
+    'gpt-6-luna': [0.1, 0.01, 0.5],
     ...(() => { try { return JSON.parse(process.env.MODEL_PRICES || '{}'); } catch { return {}; } })(),
   },
 
   dbPath: process.env.DB_PATH || './data/bot.db',
+  // Where this copy runs, in a few words, for "how do you work". Empty: the prompt works it out.
+  hostLabel: (process.env.BOT_HOST_LABEL || '').trim(),
+  // What changed, for people who remember an older setup (the archive is full of answers about it).
+  hostNote: (process.env.BOT_HOST_NOTE || '').trim(),
   tz: process.env.BOT_TZ || 'America/Chicago',
   perUserDailyLimit: num(process.env.PER_USER_DAILY_LIMIT, 250),        // MTS members (any channel)
   publicPerUserDailyLimit: num(process.env.PUBLIC_PER_USER_DAILY_LIMIT, 100), // public mode
@@ -142,7 +154,7 @@ export const cfg = {
   // AgentCore browser (a custom one, with recording); BROWSER_PROFILE_ID keeps cookies and logins between runs.
   browser: {
     enabled: process.env.BROWSER_ENABLED !== 'false',
-    backend: ['local', 'safari-preview'].includes(process.env.BROWSER_BACKEND) ? process.env.BROWSER_BACKEND : 'agentcore',
+    backend: ['local', 'safari-preview', 'notte'].includes(process.env.BROWSER_BACKEND) ? process.env.BROWSER_BACKEND : 'agentcore',
     localRoot: (process.env.BROWSER_LOCAL_ROOT || '').trim(),
     previewDriver: (process.env.BROWSER_PREVIEW_DRIVER || '').trim(),
     previewWindowTool: (process.env.BROWSER_PREVIEW_WINDOW_TOOL || '').trim(),
@@ -160,6 +172,13 @@ export const cfg = {
     previewSignins: (process.env.BROWSER_PREVIEW_SIGNINS || '').trim(),
     localViewPort: num(process.env.BROWSER_LOCAL_VIEW_PORT, 0),
     localOwnerId: (process.env.BROWSER_LOCAL_OWNER_ID || '').trim(),
+    // Notte (browser-notte.js): a cloud Chrome per requester and channel, over CDP. The key also serves web search.
+    notte: {
+      apiKey: (process.env.NOTTE_API_KEY || '').trim(),
+      apiUrl: (process.env.NOTTE_API_URL || 'https://api.notte.cc').trim(),
+      country: (process.env.NOTTE_PROXY_COUNTRY ?? 'us').trim().toLowerCase(), // residential exit; empty for none
+      maxMinutes: num(process.env.NOTTE_MAX_MINUTES, 60),
+    },
     region: process.env.BROWSER_REGION || process.env.AWS_REGION || 'us-east-2',
     browserId: (process.env.BROWSER_ID || '').trim(),
     profileId: (process.env.BROWSER_PROFILE_ID || '').trim(),

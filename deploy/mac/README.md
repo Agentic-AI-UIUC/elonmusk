@@ -1,5 +1,7 @@
 # Mac deployment
 
+> Not in use since Dec 27, 2026: the live bot moved to [a smol machine](../smol/README.md). Don't start this next to it, or both answer.
+
 The Mac runs the Discord process, SQLite, backups and the owner's viewer. The browser is Safari Technology Preview inside a headless macOS VM, so nothing opens on the Mac's own screen and the bot never takes focus. Discord, Notion and the Bedrock models are still remote. AgentCore and the old live-view Lambda aren't used; the public live page is a Cloudflare Worker (`deploy/live-worker`).
 
 ## Bot

@@ -15,6 +15,7 @@ import { ADMIN_PLUS_TOOLS, PUBLIC_PLUS_TOOLS } from './admin-plus.js';
 import { startRecall } from './recall.js';
 import { notion_find, notion_edit } from './notion.js';
 import { browser_task, browserReady } from './browser.js';
+import { notteSearch } from './browser-notte.js';
 
 // ---------- semantic memory (on-box embeddings, see memory.js) ----------
 
@@ -412,6 +413,10 @@ export function onTopic(query, rows) {
   return good.length >= Math.max(1, rows.length / 3);
 }
 
+// Notte's search API when there is a key: DuckDuckGo and Bing turn cloud addresses away.
+const hostedSearch = (query, n, recency) => (cfg.browser.notte.apiKey
+  ? notteSearch(cfg.browser.notte, query, n, recency).catch((e) => { console.warn('[search]', e.message); return []; }) : []);
+
 async function web_search(args) {
   const query = String(args.query || '').trim().slice(0, 300);
   if (!query) return 'Empty query.';
@@ -446,7 +451,8 @@ async function web_search(args) {
     const rows = (j?.query?.search || []).map((r, i) => `${i + 1}. ${r.title}: ${truncate(ent(r.snippet), 220)}\n   https://en.wikipedia.org/wiki/${encodeURIComponent(r.title.replace(/ /g, '_'))}`);
     return rows.length ? fmt('Wikipedia', rows) : `Nothing on Wikipedia for "${query}".`;
   }
-  let rows = await duckSearch(query, n, args.recency);
+  let rows = await hostedSearch(query, n, args.recency);
+  if (!rows.length) rows = await duckSearch(query, n, args.recency);
   if (!rows.length) { rows = await bingSearch(query, n, args.recency); if (!onTopic(query, rows)) rows = []; }
   if (!rows.length) {
     // Both out: fall back to Wikipedia + HN so the answer still has sources.
@@ -653,7 +659,7 @@ export const TOOL_SCHEMAS = [
   fn('search_docs', 'Keyword search across every internal doc shared in the server (Notion, Google Docs, Slides, Wispr notes). Returns matching passages with the doc link.', {
     query: str('Keywords.'), limit: { type: 'integer', description: 'Max passages, default 8.' },
   }, ['query']),
-  fn('browser_task', `Your own computer: ${cfg.browser.backend === 'safari-preview' ? 'Safari Technology Preview on a Mac' : cfg.browser.backend === 'local' ? 'a browser on a Mac' : 'a real Chrome browser on AWS'}, driven by you (it sees the screen, clicks, types, drags and reads pages). Use it for anything that needs clicking, typing or looking at a page: Reddit, X, LinkedIn, Instagram and other sites that turn a plain fetch away, sign-ups, RSVPs and registrations, forms, dashboards and account pages, multi-step flows across sites, playing or solving puzzles and games (Krillion, Wordle, anything), comparing things across pages, or a screenshot of a site. It posts a live link people can watch, and a screenshot of the final screen is attached to your reply automatically. Takes 30 seconds to 20 minutes. ${cfg.browser.backend === 'agentcore' ? 'The computer stays on for hours between asks with its tabs, cookies and logins, and it' : 'The browser stays open for a while between asks from the same person in the same channel, and it'} remembers what it learned about each site, so a follow-up ("now click submit", "play again", "go back and check X") continues where it left off. When a site needs a login, CAPTCHA or code only a person has, ${cfg.browser.backend === 'agentcore' ? 'it sends the asker a take-over link and waits' : 'only the owner of the Mac can take over, never by sending a password in chat'}. For reading one page or a quick fact, fetch_url and web_search are faster.`, {
+  fn('browser_task', `Your own computer: ${cfg.browser.backend === 'safari-preview' ? 'Safari Technology Preview on a Mac' : cfg.browser.backend === 'notte' ? 'a real Chrome browser in the cloud, run by Notte' : cfg.browser.backend === 'local' ? 'a browser on a Mac' : 'a real Chrome browser on AWS'}, driven by you (it sees the screen, clicks, types, drags and reads pages). Use it for anything that needs clicking, typing or looking at a page: Reddit, X, LinkedIn, Instagram and other sites that turn a plain fetch away, sign-ups, RSVPs and registrations, forms, dashboards and account pages, multi-step flows across sites, playing or solving puzzles and games (Krillion, Wordle, anything), comparing things across pages, or a screenshot of a site. It posts a live link people can watch, and a screenshot of the final screen is attached to your reply automatically. Takes 30 seconds to 20 minutes. ${cfg.browser.backend === 'agentcore' ? 'The computer stays on for hours between asks with its tabs, cookies and logins, and it' : 'The browser stays open for a while between asks from the same person in the same channel, and it'} remembers what it learned about each site, so a follow-up ("now click submit", "play again", "go back and check X") continues where it left off. When a site needs a login, CAPTCHA or code only a person has, ${cfg.browser.backend === 'agentcore' ? 'it sends the asker a take-over link and waits' : cfg.browser.backend === 'notte' ? 'it solves most CAPTCHAs itself and stops at a login nobody saved, never by asking for a password in chat' : 'only the owner of the Mac can take over, never by sending a password in chat'}. For reading one page or a quick fact, fetch_url and web_search are faster.`, {
     goal: str('The whole task in plain words, self-contained: what to do, on which site, every detail from the chat it needs (names, dates, choices, text to enter, strategy, what counts as done) and what to report back. Ask for what the answer needs, never "everything on the page": each extra item is more pages and more waiting. It can\'t see this chat. Name the site exactly as the asker did; never add alternative or guessed domains ("X or Y").'),
     start_url: str('Optional: the exact page to start on, only when the asker gave it or it is the official site you are sure of (Krillion is https://krillion.io). Never a guessed or look-alike domain; leave it out if unsure and name the site in the goal.'),
     fresh: { type: 'boolean', description: 'Restart the computer\'s browser session (rarely needed: logins and cookies survive, open tabs don\'t).' },

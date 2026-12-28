@@ -50,7 +50,7 @@ export function localDriverBody(req) {
   };
 }
 
-const visionModel = () => cfg.browser.backend === 'safari-preview' ? MODELS.main : MODELS.fallback;
+const visionModel = () => ['safari-preview', 'notte'].includes(cfg.browser.backend) ? MODELS.main : MODELS.fallback;
 export function localVisionReady() { const m=visionModel(); return Boolean(m?.baseURL && m?.apiKey && m?.vision); }
 export async function localVision(body, opts) {
   if (!localVisionReady()) throw new Error('A vision-capable local browser model endpoint is not configured.');

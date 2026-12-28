@@ -52,9 +52,9 @@ const clock = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${
 export function captionSvg({ text, elapsed, speed, done }) {
   const t = String(text || '');
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${BAR}"><rect width="${W}" height="${BAR}" fill="#131416"/><rect width="${W}" height="3" fill="#2c2f34"/><rect width="${Math.round(W * Math.min(1, Math.max(0, done)))}" height="3" fill="#ff6b35"/>
-<text x="22" y="37" font-family="Helvetica Neue, Helvetica, Arial" font-size="21" fill="#ececea">${esc(t.length > 88 ? `${t.slice(0, 87).trimEnd()}…` : t)}</text>
-<text x="${W - 92}" y="37" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial" font-size="19" fill="#989ca3">${clock(elapsed)}</text>
-<text x="${W - 22}" y="37" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial" font-size="19" fill="#ececea">${speed}x</text></svg>`;
+<text x="22" y="37" font-family="Helvetica Neue, Helvetica, Arial, Liberation Sans" font-size="21" fill="#ececea">${esc(t.length > 88 ? `${t.slice(0, 87).trimEnd()}…` : t)}</text>
+<text x="${W - 92}" y="37" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, Liberation Sans" font-size="19" fill="#989ca3">${clock(elapsed)}</text>
+<text x="${W - 22}" y="37" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, Liberation Sans" font-size="19" fill="#ececea">${speed}x</text></svg>`;
 }
 async function captions(shots, steps, { start, end, speed, dir }) {
   const { Resvg } = await import('@resvg/resvg-js');

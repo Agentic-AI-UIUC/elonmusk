@@ -1,6 +1,8 @@
 # Elon's browser
 
-> Since Dec 24, 2026 the bot runs on a Mac with Safari Technology Preview in a VM. That setup, its live page, replays and sign-ins are in [deploy/mac/README.md](../deploy/mac/README.md) and [deploy/live-worker/README.md](../deploy/live-worker/README.md). This page describes the AWS version.
+> Since Dec 27, 2026 the live bot's browser is a [Notte](https://notte.cc) cloud Chrome (`src/browser-notte.js`): one session per person and channel, several at once, the same public watch page and replays, and no take-over link, because Notte's own viewer lets anyone who has it type. See [deploy/smol/README.md](../deploy/smol/README.md).
+>
+> From Dec 24 to 27, 2026 it ran on a Mac with Safari Technology Preview in a VM. That setup, its live page, replays and sign-ins are in [deploy/mac/README.md](../deploy/mac/README.md) and [deploy/live-worker/README.md](../deploy/live-worker/README.md). This page describes the AWS version.
 
 Elon has its own computer: a Chrome browser in Amazon Bedrock AgentCore that it drives by itself with Claude's computer use, the way a person would: it looks at the screen, moves the mouse, clicks, types, drags and scrolls. Anyone in the server can ask for something done on a website, in any channel ("rsvp me to lu.ma/xyz", "solve today's wordle", "fill out this form", "check out the cheapest thing on saucedemo"). Elon:
 

@@ -1,4 +1,5 @@
 import { cfg } from './config.js';
+import { toResponses, fromResponses } from './llm-responses.js';
 
 // Claude on Amazon Bedrock (Anthropic's Messages API through InvokeModel), in layers:
 //   main     Claude Opus 4.6: every answer and command, images, and the browser driver.
@@ -109,6 +110,8 @@ export function costOf(model, usage = {}) {
   const cached = Math.min(inTok, usage.prompt_tokens_details?.cached_tokens || 0);
   const written = Math.min(inTok - cached, usage.prompt_tokens_details?.cache_write_tokens || 0);
   const out = usage.completion_tokens || 0;
+  // GPT-6 bills a request over 272K input tokens at twice the input and cache rates and 1.5 times the output rate.
+  if (/^gpt-6/.test(model) && inTok > 272_000) return ((inTok - cached) * p[0] * 2 + cached * p[1] * 2 + out * p[2] * 1.5) / 1e6;
   return ((inTok - cached - written) * p[0] + cached * p[1] + out * p[2] + written * (p[3] ?? p[0] * 1.25)) / 1e6;
 }
 // One line of per-layer accounting: { layer, model, in, cached, out, ms, cost }.
@@ -298,14 +301,15 @@ function wrapErr(e, lane) {
   return err;
 }
 
-// ---------- OpenAI-compatible endpoints (Bedrock mantle: Grok) ----------
+// ---------- OpenAI-compatible endpoints (OpenAI, Nebius, Bedrock mantle) ----------
 // A model with baseURL is called as chat completions with a bearer key. The bot already speaks this shape, so the
 // body passes through with Claude-only fields removed. convId becomes xAI's x-grok-conv-id (prompt-cache reuse).
+const unmark = (s) => String(s || '').split(CACHE_MARK).join('\n');
 const OPENAI_KEYS = new Set(['messages', 'tools', 'tool_choice', 'max_tokens', 'temperature', 'top_p', 'reasoning_effort', 'response_format', 'stop']);
 function openaiBody(m, body) {
   const out = { model: m.model };
   for (const [k, v] of Object.entries(body)) if (OPENAI_KEYS.has(k)) out[k] = v;
-  out.messages = (body.messages || []).map(({ _blocks, _model, ...msg }) => {
+  out.messages = (body.messages || []).map(({ _blocks, _model, _items, ...msg }) => {
     if (typeof msg.content === 'string') msg.content = msg.content.split(CACHE_MARK).join('\n');
     else if (Array.isArray(msg.content)) msg.content = msg.content.map((p) => (p?.type === 'text' ? { ...p, text: String(p.text || '').split(CACHE_MARK).join('\n') } : p));
     return msg;
@@ -318,10 +322,11 @@ function openaiBody(m, body) {
 async function openaiOnce(m, body, { timeoutMs, convId } = {}) {
   const left = timeoutMs || m.timeoutMs || 120_000;
   const headers = { Authorization: `Bearer ${m.apiKey}`, 'Content-Type': 'application/json' };
-  if (convId) headers['x-grok-conv-id'] = String(convId).slice(0, 120);
+  const responses = m.api === 'responses';
+  if (convId && /grok/i.test(m.model)) headers['x-grok-conv-id'] = String(convId).slice(0, 120);
   let res;
   try {
-    res = await fetch(`${m.baseURL.replace(/\/$/, '')}/chat/completions`, { method: 'POST', headers, body: JSON.stringify(openaiBody(m, body)), signal: AbortSignal.timeout(left) });
+    res = await fetch(`${m.baseURL.replace(/\/$/, '')}/${responses ? 'responses' : 'chat/completions'}`, { method: 'POST', headers, body: JSON.stringify(responses ? toResponses(m, body, { convId, clean: unmark }) : openaiBody(m, body)), signal: AbortSignal.timeout(left) });
   } catch (e) {
     if (e?.name === 'TimeoutError' || e?.name === 'AbortError') throw Object.assign(new Error(`${m.model} timed out after ${Math.round(left / 1000)}s`), { name: 'TimeoutError' });
     throw e;
@@ -329,13 +334,18 @@ async function openaiOnce(m, body, { timeoutMs, convId } = {}) {
   const text = await res.text();
   if (!res.ok) throw Object.assign(new Error(`${m.model} ${res.status}: ${text.slice(0, 300)}`), { status: res.status, ...(res.status === 429 ? { name: 'ThrottlingException' } : {}) });
   const j = JSON.parse(text);
+  if (responses) {
+    const r = fromResponses(j, m);
+    stats.calls++; stats.input += r.usage.prompt_tokens; stats.cached += r.usage.prompt_tokens_details.cached_tokens;
+    return r;
+  }
   const choice = j.choices?.[0];
   if (!choice) throw new Error(`${m.model}: empty response`);
   const u = j.usage || {};
   const usage = { prompt_tokens: u.prompt_tokens || 0, completion_tokens: u.completion_tokens || 0, prompt_tokens_details: { cached_tokens: u.prompt_tokens_details?.cached_tokens || 0, cache_write_tokens: 0 } };
   stats.calls++; stats.input += usage.prompt_tokens; stats.cached += usage.prompt_tokens_details.cached_tokens;
   const message = { role: 'assistant', content: choice.message?.content ?? null, ...(choice.message?.tool_calls?.length ? { tool_calls: choice.message.tool_calls } : {}), _model: m.model };
-  return { message, finish: choice.finish_reason, usage, model: m.model, lane: 'mantle' };
+  return { message, finish: choice.finish_reason, usage, model: m.model, lane: 'chat' };
 }
 const isClaude = (m) => !!m?.model && !m.baseURL;
 

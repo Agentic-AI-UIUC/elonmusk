@@ -6,6 +6,7 @@ import { makeToken, liveUrl } from './live-link.js';
 import { randomUUID } from 'node:crypto';
 import { localBrowserKey, openLocalBrowser } from './browser-local.js';
 import { publicTarget } from './browser-local-network.js';
+import { closeNotteOrphans, openNotteBrowser } from './browser-notte.js';
 import { closePreviewFilter, keepPreviewWarm, stopPreviewVm, openPreviewBrowser, previewRequesterAllowed, imageSize } from './browser-preview.js';
 import { LOGIN_WALL, SETUP_PAGE, SIGNIN_SITES, actsAsAccount, forgetSignin, hasSignin, inPrivateArea, markSignedOut, refreshSignin, saveSignin, signinList, siteName, siteRoot } from './browser-signins.js';
 import { liveShareReady, startLive } from './browser-live.js';
@@ -32,11 +33,16 @@ db.exec(`CREATE TABLE IF NOT EXISTS browser_tasks (
 )`);
 
 const previewMode = () => cfg.browser.backend === 'safari-preview';
-const localMode = () => cfg.browser.backend === 'local' || previewMode();
+const notteMode = () => cfg.browser.backend === 'notte';
+// Backends that are the bot's own to open and close, one browser per requester and channel (not AgentCore's shared one).
+const localMode = () => cfg.browser.backend === 'local' || previewMode() || notteMode();
 export const browserReady = (ctx) => cfg.browser.enabled && (previewMode()
   ? !!cfg.browser.previewVmSsh && !!cfg.browser.previewDriver && !!cfg.browser.previewWindowTool && localVisionReady() && (!ctx || previewRequesterAllowed(cfg.browser, ctx.asker?.id))
+  : notteMode() ? !!cfg.browser.notte.apiKey && localVisionReady()
   : localMode() ? !!cfg.browser.localRoot && localVisionReady() : !!cfg.browser.browserId);
-const openMacBrowser = (key) => previewMode() ? openPreviewBrowser(cfg.browser) : openLocalBrowser(key, cfg.browser);
+// Runs that are shown on the public live page and signed in with the bot's own accounts, so its account rules apply.
+const hosted = (run) => !!(run?.preview || run?.notte);
+const openOwnBrowser = (key) => previewMode() ? openPreviewBrowser(cfg.browser) : notteMode() ? openNotteBrowser(cfg.browser) : openLocalBrowser(key, cfg.browser);
 const liveReady = () => !localMode() && !!(cfg.browser.liveBase && cfg.browser.liveSecret && cfg.browser.bucket);
 
 // ---------- AWS clients (loaded on first use; most answers never touch the browser) ----------
@@ -107,6 +113,11 @@ async function saveProfile(sessionId) {
 // Sessions left open by a crash or a restart (named elon-*). Called once at startup, when nothing is ours yet.
 export async function closeOrphans() {
   if (browserReady() && previewMode()) keepPreviewWarm(cfg.browser);
+  if (browserReady() && notteMode()) {
+    const n = await closeNotteOrphans(cfg.browser);
+    if (n) console.log(`[browser] closed ${n} leftover session(s)`);
+    return n;
+  }
   if (!browserReady() || localMode()) return 0;
   const a = await clients();
   const r = await a.agentcore.send(new a.ac.ListBrowserSessionsCommand({ browserIdentifier: cfg.browser.browserId, status: 'READY', maxResults: 50 }));
@@ -150,7 +161,7 @@ function step(run, say, extra = {}) {
   if (process.env.BROWSER_LOG_STEPS) console.log(`[browser] step: ${s.say}`);
   run.state.steps.push(s);
   if (run.state.steps.length > 150) run.state.steps.splice(0, run.state.steps.length - 150);
-  if (!run.preview && run.localStatusMsg?.edit && run.state.status === 'running' && Date.now() - (run.localStatusAt || 0) > 9000) {
+  if (!hosted(run) && run.localStatusMsg?.edit && run.state.status === 'running' && Date.now() - (run.localStatusAt || 0) > 9000) {
     run.localStatusAt = Date.now();
     run.localStatusMsg.edit({ content: `Browser running on the Mac. Step ${run.state.stepCount || 1}.`, allowedMentions: { parse: [] } }).catch(() => {});
   }
@@ -250,7 +261,7 @@ async function reconnect(run) {
   if (run.reconnects > 5) throw new Error('lost the browser connection too many times');
   await stopCast(run);
   if (run.local) await run.browser?.close().catch(() => {});
-  const c = run.local ? await openMacBrowser(run.key) : await connect(run.sid);
+  const c = run.local ? await openOwnBrowser(run.key) : await connect(run.sid);
   Object.assign(run, { browser: c.browser, context: c.context });
   wireContext(run);
   const pages = c.context.pages();
@@ -294,7 +305,7 @@ async function ownAccount(run, page) {
     run.context.signedIn = run.context.signedIn.filter((x) => x !== site);
     run.walled = site;
     await markSignedOut(cfg.browser.previewSignins, site);
-    run.notice = `The bot's saved ${siteName(site)} sign-in no longer works and the Mac's owner has to sign in again. Don't try to log in. Finish with what you can find elsewhere and say the ${siteName(site)} sign-in expired.`;
+    run.notice = `The bot's saved ${siteName(site)} sign-in no longer works and the bot's owner has to sign in again. Don't try to log in. Finish with what you can find elsewhere and say the ${siteName(site)} sign-in expired.`;
     console.warn(`[browser] the saved ${site} sign-in was refused`);
     return;
   }
@@ -308,7 +319,7 @@ async function ownAccount(run, page) {
   if (inPrivateArea(page.url(), run.context.signedIn)) await page.goto(`https://www.${site}/`).catch(() => {});
   run.notice = `That was the inbox, notifications or settings of the bot's own ${siteName(site)} account. Those are off limits, so I left. Public pages and profiles are fine.`;
 }
-const borrowed = (run) => run.preview && !run.canPost && run.context.signedIn?.includes(hostOf(run.page?.url?.()));
+const borrowed = (run) => hosted(run) && !run.canPost && run.context.signedIn?.includes(hostOf(run.page?.url?.()));
 const REFUSED = (run, label) => `Not done: "${truncate(label, 60)}" would act as the bot's own ${siteName(hostOf(run.page.url()))} account, and only a server operator can ask for that. Reading and searching are fine.`;
 const SETUP_REFUSED = "Not done: this screen sets up the bot's own account, and that is the owner's to fill in. Open the page you need by its address.";
 function refusedRef(run, refs) {
@@ -325,9 +336,10 @@ function refusedRef(run, refs) {
 
 async function observe(run, { image = true } = {}) {
   let page = await livePage(run);
-  if (run.preview) {
-    await run.context.syncPages(page.handle).catch(()=>{});
+  if (hosted(run)) {
+    if (run.preview) await run.context.syncPages(page.handle).catch(()=>{});
     page = await livePage(run);
+    await page.hideInbox?.();
     if (await page.leavePrivate().catch(() => false)) run.notice = 'That page led to a private network address, so I closed it. Public websites only.';
     await ownAccount(run, page);
   }
@@ -577,6 +589,7 @@ const CHANGES_PAGE = new Set(['goto', 'read', 'click', 'click_many', 'drag', 'ba
 
 async function localHandoff(run, reason, ctx) {
   const b = cfg.browser;
+  if (run.notte) return 'Nobody can take this browser over. CAPTCHAs are solved for you: wait 20 seconds and look again. For a login, do not ask anyone for credentials in Discord: finish with done(success=false) and say what step is still needed.';
   if (!run.localView || !b.localOwnerId || ctx?.asker?.id !== b.localOwnerId || typeof ctx?.post !== 'function') {
     return 'This browser can only be taken over by its owner on the Mac for their own request. Do not ask anyone for credentials in Discord. Finish with done(success=false) and say what step is still needed.';
   }
@@ -746,7 +759,7 @@ const PAGE_TOOLS = [
 }));
 function driverTools(run) {
   const d = displaySize(run);
-  return [{ type: 'computer_20251124', name: 'computer', display_width_px: d.w, display_height_px: d.h, enable_zoom: true }, ...(run?.preview ? PAGE_TOOLS : PAGE_TOOLS.filter((t) => t.name !== 'read'))];
+  return [{ type: 'computer_20251124', name: 'computer', display_width_px: d.w, display_height_px: d.h, enable_zoom: true }, ...(hosted(run) ? PAGE_TOOLS : PAGE_TOOLS.filter((t) => t.name !== 'read'))];
 }
 
 function driverPrompt({ asker, place, startUrl, goal, run }) {
@@ -755,12 +768,12 @@ function driverPrompt({ asker, place, startUrl, goal, run }) {
   const known = Object.entries(KNOWN_SITES).map(([n, u]) => `${n}: ${u}`).join(', ');
   const notes = sitesInGoal(goal, startUrl).map((s) => [s, siteNotes(s)]).filter(([, n]) => n.length)
     .map(([s, n]) => `${s}:\n${n.map((x) => `  - ${x}`).join('\n')}`).join('\n');
-  return `You are the hands of Elon Musk, the Discord bot of the Agentic AI @ UIUC club, using your own computer: ${run?.preview ? 'Safari Technology Preview in its own virtual Mac' : `a Chromium browser ${run?.local ? 'on the Mac with an isolated profile for this requester and channel' : 'on AWS'}`} (screen ${d.w}x${d.h}). ${run?.preview ? `It starts clean${run.context?.signedIn?.length ? `, except that it is signed in with the bot's own account on ${run.context.signedIn.map(siteName).join(', ')}` : ''}, and keeps its tabs for a while so a follow-up can continue.` : 'It stays on between tasks, keeps its tabs, cookies and logins.'} ${asker} asked for this in ${place}. It is ${now} (${cfg.tz}).${run?.local ? '\nUse public websites through their normal user interfaces only. No local network addresses, browser internals, downloads, command execution, vulnerability probing, or abuse. The only manual takeover is by the Mac owner in the local viewer; never ask for passwords or codes in Discord.' : ''}
+  return `You are the hands of Elon Musk, the Discord bot of the Agentic AI @ UIUC club, using your own computer: ${run?.preview ? 'Safari Technology Preview in its own virtual Mac' : run?.notte ? 'a Chrome browser in the cloud, run by Notte' : `a Chromium browser ${run?.local ? 'on the Mac with an isolated profile for this requester and channel' : 'on AWS'}`} (screen ${d.w}x${d.h}). ${hosted(run) ? `It starts clean${run.context?.signedIn?.length ? `, except that it is signed in with the bot's own account on ${run.context.signedIn.map(siteName).join(', ')}` : ''}, and keeps its tabs for a while so a follow-up can continue.` : 'It stays on between tasks, keeps its tabs, cookies and logins.'} ${asker} asked for this in ${place}. It is ${now} (${cfg.tz}).${run?.local ? '\nUse public websites through their normal user interfaces only. No local network addresses, browser internals, downloads, command execution, vulnerability probing, or abuse. The only manual takeover is by the Mac owner in the local viewer; never ask for passwords or codes in Discord.' : ''}
 
 How you see and act:
 - Every turn you get the current page: URL, title, open tabs, the accessibility tree with [ref=eN] ids, and a screenshot of the screen.
 - Two ways to act. Page tools (click, type, fill, select, check by ref) are the most reliable on normal web pages: use refs from the LATEST tree only (refs change after every action). The computer tool works on pixels like a person: click at coordinates, drag, scroll, press keys, type into whatever has focus, zoom into a region to read small text. Use it for canvas apps, games, maps, sliders, drag and drop, custom widgets, anything missing from the tree, and whenever a ref click didn't do what you expected. Coordinates are on the ${d.w}x${d.h} screenshot.
-${run?.local ? '- Prefer refs: they never miss. A name followed by @x,y is that tile\'s exact center on the screenshot. For word and tile grids use click_many with the refs in order; to move something use drag with refs. When you must click by pixels, always fill in target with a short exact description ("red Play button bottom right", "letter S in row 3, column 2"): a pointing model turns it into the exact spot, and your own coordinate is only a hint.\n' : ''}- Look at the screenshot every turn. It is the truth about what is on screen: what's highlighted, what a timer shows, whether a popup is covering things, whether your last action worked. Figure out where things are from it before acting. The tree can carry text a page hides (a "rotate your device" notice, an off-screen menu): when the tree and the screenshot disagree, the screenshot wins.
+${run?.local ? '- Prefer refs: they never miss. A name followed by @x,y is that tile\'s exact center on the screenshot. For word and tile grids use click_many with the refs in order; to move something use drag with refs. When you must click by pixels, always fill in target with a short exact description ("red Play button bottom right", "letter S in row 3, column 2")' + (aimReady() ? ': a pointing model turns it into the exact spot, and your own coordinate is only a hint.\n' : ', and aim for its center.\n') : ''}- Look at the screenshot every turn. It is the truth about what is on screen: what's highlighted, what a timer shows, whether a popup is covering things, whether your last action worked. Figure out where things are from it before acting. The tree can carry text a page hides (a "rotate your device" notice, an off-screen menu): when the tree and the screenshot disagree, the screenshot wins.
 - You can make several calls in one turn when they don't depend on each other's result (fill a field, then press Enter; click every letter of a word in a grid). Screen clicks in one turn all go in unless one opens a new page; a ref tool after a screen click waits for the next turn. After a ref action that changes the page, later calls in the same turn are skipped.
 - Keys go to the page, never to the browser itself: F12, DevTools, Ctrl+Plus/Minus zoom, Ctrl+L and device-toolbar shortcuts do nothing here. Use goto for a URL and the computer tool's zoom action to read small things. The window size is fixed.
 - Drag along a path (word-search games, sliders, drawing): left_mouse_down at the start, mouse_move to each point in order, left_mouse_up at the end. left_click_drag only goes in a straight line.
@@ -774,7 +787,7 @@ Working well:
 - Puzzles and games: read the state carefully from the screenshot (zoom if it's small), reason it out, act, check the result next turn. Keep going until it is actually solved or over. Think it through privately, then act: never write a long analysis as your reply. Enter each answer as soon as you are sure of it; what the game accepts (letters that lock in, a hint) narrows the rest.
 - You only see the current page. Before leaving a page, note every fact you'll report, copied exactly. Never report a fact from memory.
 - When you work out something non-obvious about a site (where a button lives, the flow that works, a daily limit, a trap), call remember so future runs know it.
-${run?.preview ? `- To get information off a page, use read, not scrolling: a profile, an article, a list, search results. Put every page you already know you need in one call. Scroll and click only for what needs hands or eyes (a form, a game, a picture, a menu). When the task is to find something out, call done as soon as you have it: whichever page you are on is a fine last screen.
+${hosted(run) ? `- To get information off a page, use read, not scrolling: a profile, an article, a list, search results. Put every page you already know you need in one call. Scroll and click only for what needs hands or eyes (a form, a game, a picture, a menu). When the task is to find something out, call done as soon as you have it: whichever page you are on is a fine last screen.
 - ${run.context?.signedIn?.includes('linkedin.com') ? 'LinkedIn is signed in: go straight to profiles, companies and posts by URL. One read of a profile (/in/name/) gives headline, about, experience, education, projects and top skills, which answers almost anything about a person. Open /in/name/details/experience/ (or education, projects, skills) only for a section that was cut short and matters, two at most. Few page loads: the account is new. ' : ''}Try other sites without an account first. Reddit (use www.reddit.com, old.reddit.com wants a login), X profiles and posts, Instagram profiles and LinkedIn's games and public pages open signed out: close the sign-up popup and carry on. If a page is behind a login wall, look for the same public information elsewhere (a search engine, the official site) before calling it blocked, and say which source you used.
 - On a site signed in with the bot's own account, its messages, notifications and settings are off limits${run?.canPost ? '' : '. Read and search with it freely, but do not post, comment, vote, message, follow or change settings from it: only a server operator can ask for that'}.` : '- This browser keeps cookies and logins, so a site may already be signed in. Check before asking for anything.'}
 - Long jobs (many pages, comparisons, collecting a list): plan the pages first, note each result as you get it, and keep count of what's left. Finish every item asked for or say exactly which are missing.
@@ -1191,8 +1204,9 @@ async function openRun(key) {
   const run = new Run(sid, key);
   run.local = local;
   run.preview = previewMode();
+  run.notte = notteMode();
   try {
-    Object.assign(run, await (local ? openMacBrowser(key) : connect(sid)));
+    Object.assign(run, await (local ? openOwnBrowser(key) : connect(sid)));
   } catch (e) {
     if (!local) await stopSession(sid).catch(() => {});
     throw e;
@@ -1217,6 +1231,7 @@ function heartbeat(run) {
 }
 
 function wireContext(run) {
+  run.context.activePage = () => run.page;
   if (!run.local) heartbeat(run);
   // Links that open a new tab: follow them there.
   run.context.on('page', (p) => {
@@ -1311,6 +1326,8 @@ export async function browser_task(args, ctx) {
   const here = placeKey(ctx);
   const local = localMode();
   const preview = previewMode();
+  const notte = notteMode();
+  const shown = preview || notte;
   let key = local ? localBrowserKey(ctx) : MAIN;
   let run = runs.get(key);
   const renewAt = (b.sessionTimeoutSec - b.maxMinutes * 60 - 300) * 1000;
@@ -1329,11 +1346,11 @@ export async function browser_task(args, ctx) {
   // A sign-in window nobody has touched for a minute gives way.
   const desk = runs.get('signin');
   if (desk && Date.now() - desk.signin.touchedAt > 60_000) { desk.stopSignin?.(); await closeRun(desk, 'someone needs the browser'); }
-  // Preview has one automation slot. A second request waits its turn instead of bouncing.
-  if (!run && preview) {
+  // Every slot taken: a new request waits its turn instead of bouncing.
+  if (!run && shown) {
     const until = Date.now() + b.queueMin * 60_000;
     const full = () => localOpening.size > 0 || [...runs.values()].filter((r) => r.busy).length >= b.maxConcurrent;
-    if (full() && typeof ctx?.post === 'function') await ctx.post('Browser is on another job. You are in line.').catch(() => {});
+    if (full() && typeof ctx?.post === 'function') await ctx.post(notte ? 'Every browser is on a job. You are in line.' : 'Browser is on another job. You are in line.').catch(() => {});
     while (full() && Date.now() < until) await new Promise((r) => setTimeout(r, 1000 + Math.random() * 500));
   }
   if (!run) {
@@ -1360,11 +1377,11 @@ export async function browser_task(args, ctx) {
   run.busy = true; run.tasks++; run.handoffs = 0; run.taskStartedAt = Date.now();
   run.localStatusMsg = null; run.localStatusAt = Date.now(); run.state.stepCount = 0;
   let lastSeen = () => null; // the live page's last frame, if the full-size capture fails at the end
-  if (preview) run.shareFrame = async () => {
+  if (shown) run.shareFrame = async () => {
     if (run.live) return run.live.last ? { buffer: run.live.last, whole: true, type: 'jpeg' } : null;
     const page = run.page;
     if (run.privateScreen || !await page.mayShare().catch(()=>false)) return null;
-    const whole = await run.context.captureWindow(lastSeen() ? { tries: 1, ms: 2500 } : {});
+    const whole = preview && await run.context.captureWindow(lastSeen() ? { tries: 1, ms: 2500 } : {});
     if (whole) { imageSize(whole); return {buffer:whole,whole:true,type:'png'}; }
     if (lastSeen()) return { buffer: lastSeen(), whole: true, type: 'jpeg' };
     return {buffer:await page.screenshot({type:'png'}),whole:false,type:'png'};
@@ -1378,14 +1395,14 @@ export async function browser_task(args, ctx) {
   publish(run, true);
   await startCast(run);
 
-  run.live = preview && liveShareReady(b) ? await startLive(run, b, { by: ctx?.asker?.name || '' }).catch((e) => { console.warn('[browser] live page failed:', e.message); return null; }) : null;
+  run.live = shown && liveShareReady(b) ? await startLive(run, b, { by: ctx?.asker?.name || '' }).catch((e) => { console.warn('[browser] live page failed:', e.message); return null; }) : null;
   const watch = run.live?.link || (liveReady() ? liveUrl(b.liveBase, makeToken(b.liveSecret, { sessionId: run.sid, kind: 'w' })) : null);
   let liveMsg = null;
   if ((watch || local) && typeof ctx?.post === 'function') {
     try {
-      liveMsg = await ctx.post(preview ? (run.live ? `On it. Watch live: <${watch}>` : 'Opening Safari Technology Preview. This message updates with the live view.') : local ? 'Browser running on the Mac.' : `${reused ? 'Same browser as before' : 'On it'}, watch live: <${watch}>`);
+      liveMsg = await ctx.post(shown ? (run.live ? `On it. Watch live: <${watch}>` : `Opening ${preview ? 'Safari Technology Preview' : 'the browser'}. This message updates with the live view.`) : local ? 'Browser running on the Mac.' : `${reused ? 'Same browser as before' : 'On it'}, watch live: <${watch}>`);
       if (local) run.localStatusMsg = liveMsg;
-      if (preview) run.previewShare = startPreviewShare(run, liveMsg, run.live ? { link: watch, period: 6000 } : {});
+      if (shown) run.previewShare = startPreviewShare(run, liveMsg, { ...(run.live ? { link: watch, period: 6000 } : {}), ...(notte ? { name: 'Browser' } : {}) });
     } catch (e) { console.warn('[browser] progress post failed:', e.message); }
   }
 
@@ -1407,7 +1424,11 @@ export async function browser_task(args, ctx) {
   try {
     const page = await livePage(run);
     finalUrl = publicAddress(page.url()); finalTitle = await page.title().catch(() => '');
-    if (preview) {
+    if (notte) {
+      // The page itself at full quality, only after the same privacy check the live page uses.
+      if (!run.privateScreen && await page.mayShare().catch(() => false)) png = await page.screenshot({ type: 'png', timeout: 20_000 });
+      else previewFrameHidden = true;
+    } else if (preview) {
       const frame = await run.shareFrame?.() || null;
       png = frame?.buffer; wholeWindow = !!frame?.whole; previewFrameHidden = !frame; shotType = frame?.type || 'png';
     } else if (!run.local || !run.privateScreen) png = await page.screenshot({ type: 'png', timeout: 20_000 });
@@ -1451,8 +1472,8 @@ export async function browser_task(args, ctx) {
     !out.success && run.notes.length ? `Its notes from the pages (exact, use them to say how far it got):\n${truncate(run.notes.slice(-4).map((x) => `- ${x}`).join('\n'), 2000)}` : '',
     png ? `A screenshot of ${wholeWindow ? 'the entire Safari Technology Preview window' : preview ? 'the Safari page only (full-window capture was unavailable)' : 'the final screen'}${out.success ? '' : ' (where it stopped)'} is attached to your reply automatically; don't describe attaching it or say there isn't one.` : previewFrameHidden || run.local && run.privateScreen ? 'The final screenshot stays in the private Mac viewer because this run reached a private step.' : 'No final screenshot (the capture failed).',
     watch ? `Live/replay page (already posted in the chat, no need to repeat it unless asked): ${watch}` : '',
-    run.preview && run.context.signedIn?.length ? `Signed in with the bot's own account on: ${run.context.signedIn.map(siteName).join(', ')}.` : '',
-    run.walled && !run.context.signedIn?.includes(run.walled) ? `${siteName(run.walled)} showed its login page: this browser has no working ${siteName(run.walled)} sign-in right now. The Mac's owner (rishabh) can add one; say that in a few words if it kept you from the answer.` : '',
+    hosted(run) && run.context.signedIn?.length ? `Signed in with the bot's own account on: ${run.context.signedIn.map(siteName).join(', ')}.` : '',
+    run.walled && !run.context.signedIn?.includes(run.walled) ? `${siteName(run.walled)} showed its login page: this browser has no working ${siteName(run.walled)} sign-in right now. The bot's owner (rishabh) can add one; say that in a few words if it kept you from the answer.` : '',
     run.local ? `The same requester can continue in this channel for up to ${b.keepOpenMin} idle minutes.` : run.key === MAIN ? `Your computer stays on with this tab open (up to ${Math.round(b.keepOpenMin / 60)} h idle), so a follow-up continues on the same page.` : `This second browser stays open here for ${b.extraKeepOpenMin} min, so a follow-up can continue on the same page.`,
   ].filter(Boolean).join('\n');
 }

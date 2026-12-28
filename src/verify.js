@@ -2,7 +2,7 @@ import { cfg } from './config.js';
 import { chatOnce, MODELS } from './llm-client.js';
 import { truncate } from './util.js';
 
-// Fact-check layer. Before a substantive reply goes out, Claude Sonnet 4.6 reads the draft next to everything this
+// Fact-check layer. Before a substantive reply goes out, the bulk model reads the draft next to everything this
 // answer actually has: tool results, live server state (roles, colors, holders, the channel map for this
 // audience), the memory layer's evidence, and the recent chat. It flags claims the evidence contradicts or that
 // look invented; the agent gets one pass to fix them. Built from Dec 9's misses: a role color repeated from the
@@ -19,7 +19,7 @@ Flag a claim only if:
 - it gives a specific number, date, link or quote that appears nowhere in the evidence and looks made up, or
 - the evidence holds something that clearly changes the answer and the draft ignores it (for example a newer decision), or
 - it names or quotes a channel, thread or conversation that the audience of this place can't read (the EVIDENCE only holds what they can read), or
-- it calls itself "just a bot", "the club bot" or an assistant, or says what it runs on, who built it or how it works in a way the HOW YOU WORK block contradicts. That block is the truth about the bot itself (Claude models on Amazon Bedrock since Dec 17, 2026); it beats the archive and the bot's own earlier replies, which say Grok. Saying it runs on the models in that block, or that it is Elon running on one, is fine.
+- it calls itself "just a bot", "the club bot" or an assistant, or says what it runs on, who built it or how it works in a way the HOW YOU WORK block contradicts. That block is the truth about the bot itself (the models, the host and the browser it names); it beats the archive and the bot's own earlier replies, which name older models and hosts. Saying it runs on the models in that block, or that it is Elon running on one, is fine.
 The BROWSER RUNS block and any browser_task result are what the bot's own browser did, run by run. A draft that says it played, did, submitted or scored something those reports say didn't happen, counts more runs than they show, or passes off an earlier run's result as new is contradicted by them. The browser is one computer that stays on with one saved profile (cookies, site storage), so a draft saying a fresh session, VM or run resets what a site remembers or gets around a once-a-day limit is contradicted too.
 The BOT SETTINGS block is the bot's live config (its question limits). It beats anything said about them in chat or the archive, including the bot's own earlier replies, which may quote old values.
 Discord rule to apply: kick, ban, timeout, manage roles, manage server and administrator are server-wide powers that only a role's own permissions grant. A channel or category override can't give them, so "role X can kick or ban" is contradicted when the live state lists no such role-level power for X (and no Administrator).

@@ -197,6 +197,7 @@ export function linkMentions(text, opts = {}) {
   return { ...r, text: out, users: (r.users || []).filter((id) => !opts.noPing.has(id)) };
 }
 
+const ARTICLE = '\\b(?:[Aa]n?|[Tt]he|[Tt]his|[Tt]hat|[Tt]hese|[Tt]hose|[Mm]y|[Yy]our|[Oo]ur|[Tt]heir|[Hh]is|[Hh]er|[Ii]ts|[Ss]ome|[Aa]ny|[Ee]very|[Ee]ach|[Nn]o|[Oo]ne|[Vv]ery|[Ss]o|[Mm]ore)';
 function linkMentionsInner(text, { botId, askerId, max = MAX_PINGS, extraIds = null, realNames = true } = {}) {
   if (!text) return { text, users: [] };
   const members = allMembers().filter((m) => !m.is_bot);
@@ -259,7 +260,10 @@ function linkMentionsInner(text, { botId, askerId, max = MAX_PINGS, extraIds = n
     for (const [n, id] of forms) {
       if (linked.has(id)) continue;
       const wordy = n.length <= 5 || COMMON.has(n.toLowerCase()) || /^[A-Z]?[a-z]+$/.test(n);
-      const re = new RegExp(`${wordy ? '(?<![.!?:]\\s)(?<!^)(?<!\\n)' : ''}(?<![\\p{L}\\p{N}_@#/'])${esc(n)}(?![\\p{L}\\p{N}_'])`, 'u');
+      // Dec 27: "a mini PC" pinged a member whose name is that word. A lowercase name that is also a plain word stays
+      // a word after an article, inside a compound ("gpt-5-mini", "Mac mini") and in front of a product or number.
+      const word = /^[a-z]+$/.test(n);
+      const re = new RegExp(`${wordy ? '(?<![.!?:]\\s)(?<!^)(?<!\\n)' : ''}${word ? `(?<!${ARTICLE} )(?<!(?<=[^.!?:\\n] )\\p{Lu}[\\p{L}\\p{N}]* )(?<!-)` : ''}(?<![\\p{L}\\p{N}_@#/'])${esc(n)}(?![\\p{L}\\p{N}_'])${word ? '(?!-| \\p{Lu}| \\d)' : ''}`, 'u');
       let done = false;
       out = mapUnprotected(out, (t) => (done ? t : t.replace(re, () => { done = true; return `<@${id}>`; })));
       if (done) linked.add(id);

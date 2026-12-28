@@ -6,9 +6,10 @@ All settings are environment variables (`src/config.js`). They're split across t
 |-|-|-|-|
 | `.env` | no | secrets for local runs, and your own server's ids | `.env.example` |
 | `deploy/bot.env` | yes | the club's live server ids, model settings and limits | itself: edit it in a fork |
-| `deploy/deploy.env` | no, optional | your AWS CLI profile, if it isn't the default (the club's AWS settings are in `deploy/env.sh`) | `deploy/deploy.env.example` |
+| `deploy/smol/bot.env` | yes | the live host's settings, read after `deploy/bot.env`: models, browser, paths | itself |
+| `deploy/deploy.env` | no, optional | for the older AWS setup: your AWS CLI profile, if it isn't the default (the club's AWS settings are in `deploy/env.sh`) | `deploy/deploy.env.example` |
 
-`npm run dev`, `npm run ask` and `npm run register:dev` load `deploy/bot.env` and then `.env`, and the later file wins. In production, systemd loads `deploy/bot.env` plus `/opt/elon-musk-bot/secrets.env`, which `deploy/fetch-secrets.sh` writes from SSM Parameter Store on every start.
+`npm run dev`, `npm run ask` and `npm run register:dev` load `deploy/bot.env` and then `.env`, and the later file wins. In production, `deploy/smol/start.sh` loads `deploy/bot.env`, `deploy/smol/bot.env` and the machine's `secrets.env`, in that order. (The older AWS setup used systemd and SSM Parameter Store.)
 
 ## Discord application
 
@@ -48,7 +49,18 @@ The account needs edit access to the docs (shared with it, or a public link that
 
 ### Browser
 
-Elon's own browser ([BROWSER.md](BROWSER.md)). It turns on when `BROWSER_ID` is set; the live page needs `LIVE_VIEW_URL`, `LIVE_VIEW_SECRET` and `LIVE_BUCKET` too. AWS credentials come from the usual chain (the instance role on the server).
+The live bot uses Notte:
+
+| Variable | Default | Purpose |
+|-|-|-|
+| `BROWSER_BACKEND` | `agentcore` | `notte` for a Notte cloud browser per person and channel; `safari-preview` and `local` run on a Mac |
+| `NOTTE_API_KEY` | (off) | secret. Also turns on Notte's web search |
+| `NOTTE_PROXY_COUNTRY` | `us` | country the browser appears from; empty for no proxy |
+| `NOTTE_MAX_MINUTES` | `60` | Notte closes a session after this long whatever the bot does |
+| `BROWSER_PREVIEW_SIGNINS` | (none) | folder with the saved sign-ins of the bot's own accounts |
+| `BROWSER_BACKUP_MODEL`, `BROWSER_BACKUP_BASE_URL`, `BROWSER_BACKUP_API_KEY` | (none) | a second vision model for the driver |
+
+The AgentCore browser ([BROWSER.md](BROWSER.md)) turns on when `BROWSER_ID` is set; the live page needs `LIVE_VIEW_URL`, `LIVE_VIEW_SECRET` and `LIVE_BUCKET` too. AWS credentials come from the usual chain (the instance role on the server).
 
 | Variable | Default | Purpose |
 |-|-|-|
@@ -102,7 +114,16 @@ The bot answers only in public and internal places. A channel in neither list ge
 
 ### Models
 
-The models are Anthropic's Claude on Amazon Bedrock, called through Bedrock's native `InvokeModel` API with the AWS SDK, so the credentials are the usual AWS ones (the instance role on the server, your AWS profile locally); there is no API key. Three tiers: `main` (Claude Opus 4.6) writes every answer, runs every command and drives the browser; `bulk` (Claude Sonnet 4.6) runs the memory layer, the fact-check and the background jobs; `fallback` (Claude Haiku 4.5) is the last resort. [ARCHITECTURE.md](ARCHITECTURE.md#the-layers) explains the split.
+The live bot uses OpenAI with a backup on Nebius. Any tier takes an OpenAI-compatible address:
+
+| Variable | Purpose |
+|-|-|
+| `LLM_BASE_URL`, `BULK_BASE_URL`, `FALLBACK_BASE_URL` | the address, e.g. `https://api.openai.com/v1`. Unset means Claude on Bedrock |
+| `LLM_API_KEY`, `BULK_API_KEY`, `FALLBACK_API_KEY` | secret. The last two default to the first |
+| `LLM_API` (and `BULK_API`, `FALLBACK_API`) | `responses` or `chat`. OpenAI's address picks `responses` by itself, everything else `chat` |
+| `BOT_HOST_LABEL`, `BOT_HOST_NOTE` | where this copy runs and what changed, in words, for when people ask the bot |
+
+With no address set, the models are Anthropic's Claude on Amazon Bedrock, called through Bedrock's native `InvokeModel` API with the AWS SDK, so the credentials are the usual AWS ones (the instance role on the server, your AWS profile locally); there is no API key. Three tiers: `main` (Claude Opus 4.6) writes every answer, runs every command and drives the browser; `bulk` (Claude Sonnet 4.6) runs the memory layer, the fact-check and the background jobs; `fallback` (Claude Haiku 4.5) is the last resort. [ARCHITECTURE.md](ARCHITECTURE.md#the-layers) explains the split.
 
 Each model is called through lanes, one per source region and profile type (`us.` or `global.` cross-region inference profile), because Bedrock's per-minute quotas are per model, per region and per profile type. The client spreads calls over the lanes and skips a throttled one for 30 seconds.
 

@@ -316,7 +316,7 @@ export async function runAgent({ mode, question, contextText, images, ctx, onSta
       return finish(out);
     }
     if (last) return finish(cleanText(m.content)); // model ignored the no-tools turn
-    messages.push({ role: 'assistant', content: m.content ?? null, tool_calls: m.tool_calls, _blocks: m._blocks, _model: m._model });
+    messages.push({ role: 'assistant', content: m.content ?? null, tool_calls: m.tool_calls, _blocks: m._blocks, _items: m._items, _model: m._model });
     // Lookups in one round run at the same time (search + recall + web used to queue up); anything that acts
     // still runs one by one, in order.
     const readOnly = calls.every((tc) => !ACTION_KIND[tc.function?.name] && tc.function?.name !== 'save_note');

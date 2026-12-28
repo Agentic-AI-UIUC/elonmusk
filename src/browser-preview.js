@@ -276,7 +276,7 @@ d.animate([{transform:'scale(.5)',opacity:1},{transform:'scale(1)',opacity:1,off
 setTimeout(()=>d.remove(),830);`;
 // LinkedIn keeps the account's recent conversations in a corner of every page. The bot never needs them, and neither
 // does anyone watching. A page that was still showing them counts as private until the next look.
-const HIDE_INBOX=`
+export const HIDE_INBOX=`
 let hid=false;
 if(/(^|\\.)linkedin\\.com$/.test(location.hostname)&&document.adoptedStyleSheets){
   // The corner sits in the page on some pages and inside a component (#interop-outlet) on others.
@@ -292,7 +292,7 @@ if(/(^|\\.)linkedin\\.com$/.test(location.hostname)&&document.adoptedStyleSheets
 `;
 
 // The page as reading text: headings, paragraphs, list items and link addresses in order, no menus or side columns.
-const READ=`${TEXT}
+export const READ=`${TEXT}
 const out=[], MAX=60000;let size=0;
 const sq=(s)=>String(s||'').replace(/\\u200b/g,'').replace(/[^\\S\\n]+/g,' ').replace(/ ?\\n[\\n ]*/g,'\\n').trim();
 const SKIP=new Set(['script','style','noscript','template','svg','nav','aside','iframe','button','select','textarea','input','video','audio','canvas','dialog']);
@@ -315,7 +315,7 @@ const root=document.querySelector('main,[role=main]')||document.body;
 if(root)walk(root);
 if(size<400&&root!==document.body){out.length=0;size=0;walk(document.body);}
 return {text:out.join('\\n'),url:location.href,title:document.title};`;
-const SCROLL=`
+export const SCROLL=`
 const s=[document.scrollingElement,...document.querySelectorAll('main,[role=main],body>div,body>div>div,body>div>div>div')].filter(e=>e&&e.scrollHeight>e.clientHeight+120&&(e===document.scrollingElement||/auto|scroll/.test(getComputedStyle(e).overflowY))).sort((a,b)=>b.scrollHeight-a.scrollHeight)[0];
 if(!s)return [0,0,0];
 if(arguments[0]==='top')s.scrollTo({top:0});else s.scrollBy({top:Math.round((s.clientHeight||innerHeight)*0.8),behavior:'smooth'});

@@ -1,5 +1,7 @@
 # Deploying
 
+> The older AWS setup. The live bot moved to [a smol machine](smol/README.md) on Dec 27, 2026.
+
 Production is one small EC2 instance managed only through AWS Systems Manager (SSM): no SSH and no inbound ports. Releases go through S3, and secrets live in SSM Parameter Store.
 
 To deploy the club's bot you need AWS access to the club's account as a local AWS CLI profile (put `AWS_PROFILE=...` in `deploy/deploy.env` if it isn't your default), plus the private files `knowledge/people.json`, `knowledge/people.linkedin.json` and `knowledge/internal-notes.md`, so releases keep them. Everything else is in git: `deploy/bot.env` is the live config and `deploy/env.sh` holds the AWS settings. `deploy.sh` refuses to run without the private files unless you pass `--allow-missing-knowledge`. Ask Rishabh ([@rishabhcli](https://github.com/rishabhcli)) for them.

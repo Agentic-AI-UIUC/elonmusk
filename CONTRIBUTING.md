@@ -8,24 +8,24 @@ Running your own copy needs nothing from us: your own Discord application, a tes
 
 Working on the club's production bot needs these first, and Rishabh ([@rishabhcli](https://github.com/rishabhcli)) has them:
 
-- an AWS identity in the club's account that can deploy (see [deploy/README.md](deploy/README.md) for the exact permissions), set up as a local AWS CLI profile. If it isn't your default profile, name it in `deploy/deploy.env` (see `deploy/deploy.env.example`).
+- the smol machines key and the bot's secrets file (see [deploy/smol/README.md](deploy/smol/README.md)).
 - `knowledge/people.json` and `knowledge/people.linkedin.json`: the people directory. It ties members' Discord ids to their real names and LinkedIn summaries, so it stays private.
 - `knowledge/internal-notes.md`: maintainer notes that only MTS and exec channels see.
 
-Everything else is already in the repo: the live config (`deploy/bot.env`), the AWS settings (`deploy/env.sh`) and the club text (`knowledge/club.md`).
+Everything else is already in the repo: the live config (`deploy/bot.env`, then `deploy/smol/bot.env`) and the club text (`knowledge/club.md`).
 
-You don't need `.env` for production work. The live bot's tokens and keys stay in AWS (Systems Manager Parameter Store) and the instance fetches them itself. The database lives only on the instance, with backups in S3. Read it through `deploy/remote.sh` with `sqlite3 -readonly`.
+You don't need `.env` for production work. The live bot's tokens and keys are in one file on its machine. The database lives only there too, with a copy every 6 hours on separate storage. `node deploy/smol/deploy.mjs backup <file>` fetches the newest copy.
 
-`deploy.sh` ships your working tree, so it refuses to deploy if any of the three private files is missing. Without them the live bot would lose them. Keep them out of git. `.gitignore` already covers them, so don't force-add them. Never paste tokens or keys into issues, PRs or Discord.
+`deploy.mjs release` ships your working tree, so it refuses to deploy if any of the three private files is missing. Without them the live bot would lose them. Keep them out of git. `.gitignore` already covers them, so don't force-add them. Never paste tokens or keys into issues, PRs or Discord.
 
 ## Workflow
 
 1. Branch off `main`.
 2. `npm ci`, then make the change.
-3. `npm run verify`. It runs `check` (every file parses, every named import exists in the module it comes from, every module loads), `lint` (ESLint for correctness only, mainly undefined names) and `test` (the unit tests in `test/`, against a throwaway database). CI runs the same thing, and `deploy.sh` won't ship without it. If you change how a tier, a claim check or a confirmation works, add a test next to the ones in `test/`.
-4. Test it. Prompt and tool changes: dry-run real questions with `npm run ask -- --user <id> --channel <id> "..."` locally, or `deploy/remote.sh` on the server. Admin and moderation changes: run `scripts/admin-live-test.js` and `scripts/admin-plus-live-test.js` against a throwaway server, with `PROD_GUILD_ID` set so they refuse to touch the real one.
+3. `npm run verify`. It runs `check` (every file parses, every named import exists in the module it comes from, every module loads), `lint` (ESLint for correctness only, mainly undefined names) and `test` (the unit tests in `test/`, against a throwaway database). CI runs the same thing, and a release runs `check` first. If you change how a tier, a claim check or a confirmation works, add a test next to the ones in `test/`.
+4. Test it. Prompt and tool changes: dry-run real questions with `npm run ask -- --user <id> --channel <id> "..."` locally. Admin and moderation changes: run `scripts/admin-live-test.js` and `scripts/admin-plus-live-test.js` against a throwaway server, with `PROD_GUILD_ID` set so they refuse to touch the real one.
 5. Open a PR that says what changed and how you tested it.
-6. Once it's merged, someone with access runs `deploy/deploy.sh` (add `--register` if slash commands changed) and checks `deploy/logs.sh`.
+6. Once it's merged, someone with access runs `node deploy/smol/deploy.mjs release`, then `logs` (and `npm run register:dev` if slash commands changed).
 
 ## Rules every change keeps
 
